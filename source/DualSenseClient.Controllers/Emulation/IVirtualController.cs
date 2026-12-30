@@ -1,4 +1,6 @@
 using DualSenseClient.Controllers.DualSense.Input;
+using DualSenseClient.Controllers.DualSense.Output;
+using DualSenseClient.Controllers.DualSense.Triggers;
 using DualSenseClient.Settings.Sections;
 
 namespace DualSenseClient.Controllers.Emulation;
@@ -180,6 +182,22 @@ public abstract class VirtualControllerBase : IVirtualController
     /// <inheritdoc/>
     public virtual void PushConnectionStatus(ConnectionStatus status)
     {
+    }
+
+    /// <summary>
+    /// Ends what the game left on the physical controller: both triggers Off and both motors
+    /// stopped, replacing the host's last output state. Rule and manual overrides stay. Works
+    /// after <see cref="Dispose"/>, so that no late host report can follow it.
+    /// </summary>
+    public void ReleaseHostOutputs()
+    {
+        Outputs.SendOutputState(new SetStateData
+        {
+            ValidFlag0 = ValidFlags.AllowRightTriggerFfb | ValidFlags.AllowLeftTriggerFfb,
+            R2TriggerEffect = TriggerEffectBuilder.Off(),
+            L2TriggerEffect = TriggerEffectBuilder.Off()
+        });
+        Outputs.SetVibration(0, 0);
     }
 
     /// <inheritdoc/>

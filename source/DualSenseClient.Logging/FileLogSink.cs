@@ -1,4 +1,6 @@
-﻿using System.Text;
+﻿using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace DualSenseClient.Logging;
 
@@ -11,8 +13,10 @@ namespace DualSenseClient.Logging;
 /// The file is flushed to disk automatically every 500ms via a background timer,
 /// and immediately when an entry at <see cref="LogLevel.Error"/> or above is written.
 /// This balances performance with data durability.
+/// Controller addresses are masked, and with daily rotation the sink's own files older than
+/// <see cref="RetentionDays"/> days are deleted.
 /// </remarks>
-public sealed class FileLogSink : ILogSink, IDisposable
+public sealed partial class FileLogSink : ILogSink, IDisposable
 {
     /// <summary>
     /// How often buffered log entries are flushed to disk.
@@ -23,6 +27,16 @@ public sealed class FileLogSink : ILogSink, IDisposable
     /// Minimum delay between attempts to reopen a log file after an open or rotation failure.
     /// </summary>
     private static readonly TimeSpan ReopenRetryInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How many days of dated log files are kept.
+    /// </summary>
+    private const int RetentionDays = 14;
+
+    /// <summary>
+    /// Date format in rotated file names.
+    /// </summary>
+    private const string FileDateFormat = "yyyy-MM-dd";
 
     /// <summary>
     /// Synchronizes access to the log sink state.
@@ -259,17 +273,84 @@ public sealed class FileLogSink : ILogSink, IDisposable
             }
 
             _writer.Write(' ');
-            _writer.WriteLine(entry.Message);
+            _writer.WriteLine(MaskAddresses(entry.Message));
 
             if (entry.Exception is not null)
             {
-                _writer.WriteLine(entry.Exception);
+                _writer.WriteLine(MaskAddresses(entry.Exception.ToString()));
             }
 
             if (entry.Level >= LogLevel.Error)
             {
                 _writer.Flush();
             }
+        }
+    }
+
+    /// <summary>
+    /// Exactly six hex pairs sharing one separator (<c>:</c>, <c>-</c>, or <c>_</c> as in BlueZ paths),
+    /// not part of a longer dump; or the unseparated form after <c>0x</c> or in a Windows BTHENUM id.
+    /// </summary>
+    [GeneratedRegex(
+        @"(?<![0-9A-F])(?<!(?<![0-9A-Z])[0-9A-F]{2}[:_-])[0-9A-F]{2}(?<s>[:_-])(?:[0-9A-F]{2}\k<s>){3}(?<keep>[0-9A-F]{2}\k<s>[0-9A-F]{2})(?![0-9A-F])(?![:_-][0-9A-F]{2}(?![0-9A-Z]))"
+        + @"|(?<=0x)[0-9A-F]{8}(?<bare>[0-9A-F]{4})(?![0-9A-F])"
+        + @"|(?<=&)[0-9A-F]{8}(?<bare>[0-9A-F]{4})(?=_C[0-9A-F]{8})",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AddressPattern();
+
+    /// <summary>
+    /// Masks controller addresses, keeping the last two bytes so controllers can be told apart.
+    /// Returns the same string when there is nothing to mask.
+    /// </summary>
+    internal static string MaskAddresses(string text) => AddressPattern().Replace(text, static match =>
+    {
+        if (!match.Groups["s"].Success)
+        {
+            return "********" + match.Groups["bare"].Value;
+        }
+
+        string s = match.Groups["s"].Value;
+        return $"**{s}**{s}**{s}**{s}{match.Groups["keep"].Value}";
+    });
+
+    /// <summary>
+    /// Deletes this sink's own dated files older than <see cref="RetentionDays"/> days. Failures are
+    /// ignored: retention must never affect logging.
+    /// </summary>
+    private void DeleteExpiredFiles()
+    {
+        try
+        {
+            DateOnly oldest = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime).AddDays(-RetentionDays);
+            string prefix = _baseName + "-";
+            foreach (string file in Directory.EnumerateFiles(_directory))
+            {
+                string name = Path.GetFileName(file);
+                // Years before 2000 are not this sink's doing (e.g. names written with a non-Gregorian calendar).
+                if (name.Length != prefix.Length + FileDateFormat.Length + _extension.Length
+                    || !name.StartsWith(prefix, StringComparison.Ordinal)
+                    || !name.EndsWith(_extension, StringComparison.Ordinal)
+                    || !DateOnly.TryParseExact(name.AsSpan(prefix.Length, FileDateFormat.Length), FileDateFormat,
+                        CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly date)
+                    || date.Year < 2000
+                    || date >= oldest)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(file);
+                }
+                catch
+                {
+                    // Locked or not permitted: left for a later day.
+                }
+            }
+        }
+        catch
+        {
+            // The folder could not be listed.
         }
     }
 
@@ -346,7 +427,7 @@ public sealed class FileLogSink : ILogSink, IDisposable
     private void OpenWriter(DateOnly date)
     {
         string fileName = _rotateDaily
-            ? $"{_baseName}-{date:yyyy-MM-dd}{_extension}"
+            ? $"{_baseName}-{date.ToString(FileDateFormat, CultureInfo.InvariantCulture)}{_extension}"
             : $"{_baseName}{_extension}";
         string fullPath = Path.Combine(_directory, fileName);
 
@@ -365,6 +446,10 @@ public sealed class FileLogSink : ILogSink, IDisposable
             AutoFlush = false
         };
         _currentFilePath = Path.GetFullPath(fullPath);
+        if (_rotateDaily)
+        {
+            DeleteExpiredFiles();
+        }
     }
 
     /// <summary>

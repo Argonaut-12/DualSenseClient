@@ -23,9 +23,19 @@ These values are stored per controller and persist across reconnects. While Blue
 
 ![Vibration and adaptive trigger controls on the Customization page](../assets/images/rumble.png)
 
+## Haptic Patterns
+
+The **Haptic patterns** section on the Customization page designs vibrations for the haptic actuators, which [special actions](special-actions.md) can play.
+
+Built-in patterns are read-only; **Duplicate** one to edit it, or choose **New**. A pattern is up to 16 steps, repeated up to 20 times, and at most 10 seconds long. Each step has a duration, a left and right strength, a frequency (low is soft, high is sharp) and a shape (constant, fade in, fade out). A step with both strengths at zero is a pause. **Play** tries the pattern, including unsaved edits, on the selected controller.
+
+Over USB, haptics need the controller's audio device, as for [audio haptics](audio.md). While a pattern plays, a game's rumble may not be felt; manual vibration testing takes precedence over patterns.
+
 ## Adaptive Triggers
 
 Expand **Adaptive Triggers** to tune L2 and R2 separately. Choose a mode from the dropdown, then adjust the sliders for that mode.
+
+The output test comes first, then a matching [Auto Profile](auto-profiles.md) rule, then the game, then the [profile's triggers](profiles.md#adaptive-triggers), which apply while the game has no effect. A profile set to override the game comes before it. In the test, a trigger set to **Off** is not held by the test, and leaving the page gives both back.
 
 | Mode                | Behavior                                                                 |
 | ------------------- | ------------------------------------------------------------------------ |

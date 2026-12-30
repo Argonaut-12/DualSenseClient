@@ -85,7 +85,8 @@ public sealed class ControllerScannerLinkLostTests
         {
         }
 
-        public void StartWatching(IEnumerable<(ushort VendorId, ushort ProductId)> deviceIds, int intervalMs = 1000)
+        public void StartWatching(IEnumerable<(ushort VendorId, ushort ProductId)> deviceIds, int intervalMs = 1000,
+            IReadOnlyCollection<string>? handledPaths = null)
         {
         }
 

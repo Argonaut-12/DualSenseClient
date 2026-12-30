@@ -34,12 +34,15 @@ internal enum NotificationPopupKind
 /// <param name="Title">The bold title line.</param>
 /// <param name="Message">The descriptive message line.</param>
 /// <param name="Duration">How long the popup stays visible, or <c>null</c> for the configured duration.</param>
-internal sealed record NotificationPopupItem(string Title, string Message, TimeSpan? Duration = null, string? Url = null);
+/// <param name="Url">Optional URL opened when the popup is clicked.</param>
+/// <param name="LowBatteryKey">The controller of a low-battery popup, which is kept instead of dropped while a full-screen game is in front.</param>
+internal sealed record NotificationPopupItem(string Title, string Message, TimeSpan? Duration = null, string? Url = null, string? LowBatteryKey = null);
 
 /// <summary>
 /// Shows desktop notification popups in a separate bottom-right window, so they
 /// are visible even when the main window is hidden to the tray. Each popup
-/// auto-closes and dismisses on click.
+/// auto-closes and dismisses on click. No popup is shown while a full-screen game is in
+/// front: the window would minimize it. Low-battery popups wait, everything else is dropped.
 /// </summary>
 public interface INotificationPopupService
 {
@@ -90,7 +93,7 @@ public interface INotificationPopupService
 /// Implementation of <see cref="INotificationPopupService"/> showing one popup
 /// window at a time from a queue.
 /// </summary>
-public sealed class NotificationPopupService : INotificationPopupService
+public sealed class NotificationPopupService : INotificationPopupService, IDisposable
 {
     /// <summary>
     /// Logger instance.
@@ -144,7 +147,22 @@ public sealed class NotificationPopupService : INotificationPopupService
     /// being created on the UI thread; dismissing such a handle drops it so the
     /// window closes immediately after showing.
     /// </summary>
-    private readonly Dictionary<Guid, NotificationPopupWindow?> _sticky = new Dictionary<Guid, NotificationPopupWindow?>();
+    private readonly Dictionary<Guid, IPopupWindow?> _sticky = new Dictionary<Guid, IPopupWindow?>();
+
+    /// <summary>
+    /// Low-battery popups held back by a full-screen game, one per controller. Guarded by <see cref="_sync"/>.
+    /// </summary>
+    private readonly Dictionary<string, NotificationPopupItem> _pendingLowBattery = new Dictionary<string, NotificationPopupItem>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Stops the wait for <see cref="_pendingLowBattery"/> on shutdown.
+    /// </summary>
+    private readonly CancellationTokenSource _shutdown = new CancellationTokenSource();
+
+    /// <summary>
+    /// Whether the wait for <see cref="_pendingLowBattery"/> is running. Guarded by <see cref="_sync"/>.
+    /// </summary>
+    private bool _isWaitingForGame;
 
     /// <summary>
     /// Pending popups awaiting display.
@@ -176,6 +194,21 @@ public sealed class NotificationPopupService : INotificationPopupService
         ReconcileBatterySubscriptions();
     }
 
+    /// <summary>Reads the Windows user notification state; replaced by tests.</summary>
+    internal Func<int?> QueryNotificationState { get; set; } = UserNotificationState.Query;
+
+    /// <summary>Runs an action on the UI thread; replaced by tests.</summary>
+    internal Func<Action, Task> RunOnUiThread { get; set; } = action => Dispatcher.UIThread.InvokeAsync(action).GetTask();
+
+    /// <summary>Builds the window of a popup; replaced by tests. <c>null</c> builds the real one.</summary>
+    internal Func<NotificationPopupItem, IPopupWindow>? CreateWindow { get; set; }
+
+    /// <summary>How often a visible popup checks for a full-screen game.</summary>
+    internal TimeSpan VisibleCheckInterval { get; set; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>How often held-back popups check whether the game left the front.</summary>
+    internal TimeSpan PendingCheckInterval { get; set; } = TimeSpan.FromSeconds(2);
+
     /// <inheritdoc/>
     public void ShowConnection(string displayName, string connectionType, bool connected)
     {
@@ -191,7 +224,12 @@ public sealed class NotificationPopupService : INotificationPopupService
     }
 
     /// <inheritdoc/>
-    public void ShowLowBattery(string displayName, int percentage)
+    public void ShowLowBattery(string displayName, int percentage) => ShowLowBattery(displayName, percentage, displayName);
+
+    /// <summary>
+    /// Queues the low-battery popup of the controller identified by <paramref name="key"/>.
+    /// </summary>
+    private void ShowLowBattery(string displayName, int percentage, string key)
     {
         if (!IsEnabled(NotificationPopupKind.LowBattery))
         {
@@ -200,7 +238,7 @@ public sealed class NotificationPopupService : INotificationPopupService
 
         string title = LocalizationService.GetText("Notification.LowBattery.Title");
         string message = string.Format(LocalizationService.GetText("Notification.LowBattery.Message"), displayName, percentage);
-        Enqueue(new NotificationPopupItem(title, message));
+        Enqueue(new NotificationPopupItem(title, message, LowBatteryKey: key));
     }
 
     /// <inheritdoc/>
@@ -241,7 +279,7 @@ public sealed class NotificationPopupService : INotificationPopupService
             _sticky[id] = null;
         }
 
-        _ = Dispatcher.UIThread.InvokeAsync(() =>
+        _ = RunOnUiThread(() =>
         {
             lock (_sync)
             {
@@ -251,12 +289,21 @@ public sealed class NotificationPopupService : INotificationPopupService
                 }
             }
 
-            NotificationPopupWindow? popup = null;
+            if (IsGameInFront())
+            {
+                _log.Debug($"Not showing '{title}': a full-screen game is in front");
+                lock (_sync)
+                {
+                    _sticky.Remove(id);
+                }
+
+                return;
+            }
+
+            IPopupWindow? popup = null;
             try
             {
-                popup = new NotificationPopupWindow();
-                popup.SetContent(title, message);
-                popup.Placement = _settingsService.Settings.Ui.Notifications.Position;
+                popup = BuildWindow(new NotificationPopupItem(title, message));
                 Guid captured = id;
                 popup.Closed += (_, _) =>
                 {
@@ -311,7 +358,7 @@ public sealed class NotificationPopupService : INotificationPopupService
             return;
         }
 
-        NotificationPopupWindow? popup;
+        IPopupWindow? popup;
         lock (_sync)
         {
             if (!_sticky.Remove(id, out popup))
@@ -326,7 +373,7 @@ public sealed class NotificationPopupService : INotificationPopupService
             return;
         }
 
-        _ = Dispatcher.UIThread.InvokeAsync(() =>
+        _ = RunOnUiThread(() =>
         {
             try
             {
@@ -392,7 +439,7 @@ public sealed class NotificationPopupService : INotificationPopupService
             _isProcessing = true;
             while (_queue.TryDequeue(out NotificationPopupItem? item))
             {
-                await ShowPopupAsync(item.Title, item.Message, item.Duration ?? GetPopupDuration(), item.Url);
+                await ShowPopupAsync(item);
             }
         }
         finally
@@ -406,46 +453,63 @@ public sealed class NotificationPopupService : INotificationPopupService
     /// Shows a single popup window, waiting for its auto-close timeout or for the
     /// user to dismiss it by clicking. Window work is marshaled to the UI thread;
     /// failures are logged and skipped so one bad popup never stalls the queue.
+    /// The popup is not shown, or is taken off screen, while a full-screen game is in front.
     /// </summary>
-    private async Task ShowPopupAsync(string title, string message, TimeSpan duration, string? url = null)
+    private async Task ShowPopupAsync(NotificationPopupItem item)
     {
         TaskCompletionSource<bool> closedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        NotificationPopupWindow? window = await Dispatcher.UIThread.InvokeAsync(() =>
+        IPopupWindow? window = null;
+        bool gameInFront = false;
+        await RunOnUiThread(() =>
         {
             try
             {
-                NotificationPopupWindow popup = new NotificationPopupWindow();
-                popup.SetContent(title, message);
-                popup.Placement = _settingsService.Settings.Ui.Notifications.Position;
-                if (!string.IsNullOrEmpty(url))
+                if (IsGameInFront())
                 {
-                    popup.ClickAction = () => OpenUrl(url);
+                    gameInFront = true;
+                    return;
                 }
 
+                IPopupWindow popup = BuildWindow(item);
                 popup.Closed += (_, _) => closedTcs.TrySetResult(true);
                 popup.Show();
-                return popup;
+                window = popup;
             }
             catch (Exception ex)
             {
                 _log.Warning("Failed to show notification popup", ex);
-                closedTcs.TrySetResult(true);
-                return null;
             }
         });
+
+        if (gameInFront)
+        {
+            HoldBack(item);
+            return;
+        }
 
         if (window is null)
         {
             return;
         }
 
-        await Task.WhenAny(Task.Delay(duration), closedTcs.Task);
-        await Dispatcher.UIThread.InvokeAsync(() =>
+        Task done = Task.WhenAny(Task.Delay(item.Duration ?? GetPopupDuration()), closedTcs.Task);
+        while (!done.IsCompleted && !gameInFront)
+        {
+            await Task.WhenAny(done, Task.Delay(VisibleCheckInterval));
+            gameInFront = !done.IsCompleted && IsGameInFront();
+        }
+
+        await RunOnUiThread(() =>
         {
             try
             {
                 if (window.IsVisible)
                 {
+                    if (gameInFront)
+                    {
+                        window.Hide();
+                    }
+
                     window.Close();
                 }
             }
@@ -454,13 +518,138 @@ public sealed class NotificationPopupService : INotificationPopupService
                 _log.Debug("Failed to close notification popup", ex);
             }
         });
+
+        if (gameInFront)
+        {
+            HoldBack(item);
+        }
     }
 
     /// <summary>
-    /// Opens a URL in the default browser. Failures are logged and ignored.
+    /// Creates the window of a popup. Must run on the UI thread.
+    /// </summary>
+    private IPopupWindow BuildWindow(NotificationPopupItem item)
+    {
+        if (CreateWindow is not null)
+        {
+            return CreateWindow(item);
+        }
+
+        NotificationPopupWindow popup = new NotificationPopupWindow();
+        popup.SetContent(item.Title, item.Message);
+        popup.Placement = _settingsService.Settings.Ui.Notifications.Position;
+        if (!string.IsNullOrEmpty(item.Url))
+        {
+            string url = item.Url;
+            popup.ClickAction = () => OpenUrl(url);
+        }
+
+        return popup;
+    }
+
+    /// <summary>
+    /// Whether Windows reports a state in which a popup would disturb: busy with a full-screen
+    /// application (2), running full-screen Direct3D (3) or presentation mode (4). A failed
+    /// query counts as free.
+    /// </summary>
+    private bool IsGameInFront() => QueryNotificationState() is 2 or 3 or 4;
+
+    /// <summary>
+    /// Keeps a low-battery popup for after the game and drops every other popup.
+    /// </summary>
+    private void HoldBack(NotificationPopupItem item)
+    {
+        if (item.LowBatteryKey is null)
+        {
+            _log.Debug($"Not showing '{item.Title}': a full-screen game is in front");
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (_shutdown.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _log.Debug($"Holding back '{item.Title}' until the full-screen game leaves the front");
+            _pendingLowBattery[item.LowBatteryKey] = item;
+            if (!_isWaitingForGame)
+            {
+                _isWaitingForGame = true;
+                _ = ShowPendingWhenFreeAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the game to leave the front, then queues the held-back popups again. Runs
+    /// only while something is pending.
+    /// </summary>
+    private async Task ShowPendingWhenFreeAsync()
+    {
+        try
+        {
+            do
+            {
+                await Task.Delay(PendingCheckInterval, _shutdown.Token);
+            } while (IsGameInFront());
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        List<NotificationPopupItem> pending;
+        lock (_sync)
+        {
+            pending = _pendingLowBattery.Values.ToList();
+            _pendingLowBattery.Clear();
+            _isWaitingForGame = false;
+        }
+
+        foreach (NotificationPopupItem item in pending)
+        {
+            Enqueue(item);
+        }
+    }
+
+    /// <summary>
+    /// Stops following the controllers and forgets the held-back popups.
+    /// </summary>
+    public void Dispose()
+    {
+        _tracker.ControllersChanged -= OnControllersChanged;
+        lock (_sync)
+        {
+            _shutdown.Cancel();
+            _pendingLowBattery.Clear();
+            foreach (DualSenseDevice device in _watched.Values)
+            {
+                device.BatteryStateChanged -= OnBatteryStateChanged;
+            }
+
+            _watched.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Whether a URL may be handed to the shell: absolute https only, since the shell would
+    /// also run files and custom protocol handlers.
+    /// </summary>
+    internal static bool IsHttpsUrl(string url) => Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps;
+
+    /// <summary>
+    /// Opens an https URL in the default browser. Other input and failures are logged and ignored.
     /// </summary>
     internal static void OpenUrl(string url)
     {
+        if (!IsHttpsUrl(url))
+        {
+            _log.Warning($"Refusing to open a URL that is not https: '{url}'");
+            return;
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo(url)
@@ -512,6 +701,7 @@ public sealed class NotificationPopupService : INotificationPopupService
                 _watched[path].BatteryStateChanged -= OnBatteryStateChanged;
                 _watched.Remove(path);
                 _batteryState.Remove(path);
+                _pendingLowBattery.Remove(path);
             }
         }
 
@@ -561,6 +751,7 @@ public sealed class NotificationPopupService : INotificationPopupService
             if (BatteryNotificationPolicy.ShouldResetLowNotification(percentage, lowThreshold))
             {
                 state.LowNotified = false;
+                _pendingLowBattery.Remove(device.Info.Path);
             }
 
             if (BatteryNotificationPolicy.ShouldResetChargeNotification(powerState))
@@ -589,7 +780,7 @@ public sealed class NotificationPopupService : INotificationPopupService
         string displayName = _controllerInfoService.GetDisplayName(device.Key, device.Info.ProductName);
         if (notifyLow)
         {
-            ShowLowBattery(displayName, percentage);
+            ShowLowBattery(displayName, percentage, device.Info.Path);
         }
 
         if (notifyCharge)

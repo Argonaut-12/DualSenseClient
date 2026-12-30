@@ -48,7 +48,14 @@ public interface IHidDeviceEnumerator : IDisposable
     /// <remarks>
     /// The default implementation ignores the filter so existing implementations keep compiling.
     /// </remarks>
-    void StartWatching(IEnumerable<(ushort VendorId, ushort ProductId)> deviceIds, int intervalMs = 1000) => StartWatching(intervalMs);
+    /// <param name="deviceIds">The vendor/product ID pairs to watch.</param>
+    /// <param name="intervalMs">Polling interval.</param>
+    /// <param name="handledPaths">
+    /// Paths the caller has already dealt with, or <c>null</c> to treat every present device as known.
+    /// Present devices not listed are reported as connected.
+    /// </param>
+    void StartWatching(IEnumerable<(ushort VendorId, ushort ProductId)> deviceIds, int intervalMs = 1000,
+        IReadOnlyCollection<string>? handledPaths = null) => StartWatching(intervalMs);
 
     /// <summary>
     /// Stops the background watcher.
@@ -205,18 +212,21 @@ public class HidDeviceEnumerator : IHidDeviceEnumerator
     }
 
     /// <inheritdoc/>
-    public void StartWatching(int intervalMs = 1000) => StartWatchingCore(null, intervalMs);
+    public void StartWatching(int intervalMs = 1000) => StartWatchingCore(null, intervalMs, null);
 
     /// <inheritdoc/>
-    public void StartWatching(IEnumerable<(ushort VendorId, ushort ProductId)> deviceIds, int intervalMs = 1000)
-        => StartWatchingCore(new HashSet<(ushort VendorId, ushort ProductId)>(deviceIds), intervalMs);
+    public void StartWatching(IEnumerable<(ushort VendorId, ushort ProductId)> deviceIds, int intervalMs = 1000,
+        IReadOnlyCollection<string>? handledPaths = null)
+        => StartWatchingCore(new HashSet<(ushort VendorId, ushort ProductId)>(deviceIds), intervalMs, handledPaths);
 
     /// <summary>
     /// Starts the watcher thread, optionally limited to the given VID/PID pairs.
     /// </summary>
     /// <param name="filter">Pairs to watch, or <c>null</c> for every device.</param>
     /// <param name="intervalMs">Polling interval.</param>
-    private void StartWatchingCore(HashSet<(ushort VendorId, ushort ProductId)>? filter, int intervalMs)
+    /// <param name="handledPaths">Present devices not listed are left out of the first snapshot; <c>null</c> keeps all.</param>
+    private void StartWatchingCore(HashSet<(ushort VendorId, ushort ProductId)>? filter, int intervalMs,
+        IReadOnlyCollection<string>? handledPaths)
     {
         lock (_watchLock)
         {
@@ -227,6 +237,11 @@ public class HidDeviceEnumerator : IHidDeviceEnumerator
 
             _log.Debug($"Starting device watcher (interval={intervalMs}ms, filter={(filter == null ? "none" : $"{filter.Count} VID/PID pair(s)")})");
             _previousSnapshot = [.. EnumerateCore(filter)];
+            if (handledPaths is not null)
+            {
+                HashSet<string> handled = new HashSet<string>(handledPaths, StringComparer.OrdinalIgnoreCase);
+                _previousSnapshot.RemoveAll(device => !handled.Contains(device.Path));
+            }
 
             CancellationTokenSource cts = new CancellationTokenSource();
             _watchCts = cts;

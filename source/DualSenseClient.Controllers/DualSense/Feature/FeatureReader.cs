@@ -24,24 +24,42 @@ public static class FeatureReader
     /// <param name="device">The controller device to read from.</param>
     /// <returns>The parsed calibration, or <c>null</c> if the read failed or the
     /// response was not a valid 0x05 report.</returns>
-    public static CalibrationInfo? ReadCalibration(IControllerDevice device)
+    public static CalibrationInfo? ReadCalibration(IControllerDevice device) => ReadCalibration(device, false);
+
+    /// <summary>
+    /// Reads the calibration report; <paramref name="quiet"/> logs failures at Debug, for
+    /// repeated retries.
+    /// </summary>
+    internal static CalibrationInfo? ReadCalibration(IControllerDevice device, bool quiet)
     {
         try
         {
-            byte[] raw = device.GetFeatureReport(0x05, 41);
+            byte[] raw;
+            if (!quiet)
+            {
+                raw = device.GetFeatureReport(0x05, 41);
+            }
+            else if (!device.TryGetFeatureReport(0x05, 41, out raw))
+            {
+                // The Try variant also keeps the HID layer from logging an error.
+                _log.Debug($"GetFeatureReport(0x05) failed again for {GetProductNameForLog(device)}");
+                return null;
+            }
+
             if (!HasValidBluetoothCrc(device, raw, 37, DualSenseCRC32.FeatureGetSeed))
             {
                 // Still serve the structurally valid report: this GET is what switches a
                 // Bluetooth controller from the minimal 0x01 report to the full 0x31
                 // report, and the app uses the raw motion words without rescaling.
-                _log.Warning($"Calibration report from {GetProductNameForLog(device)} failed the Bluetooth CRC check; using its structural content");
+                LogCalibrationProblem(quiet,
+                    $"Calibration report from {GetProductNameForLog(device)} failed the Bluetooth CRC check; using its structural content");
             }
 
             CalibrationInfo info = new CalibrationInfo(raw);
             if (!info.IsValid)
             {
                 byte reportId = raw.Length > 0 ? raw[0] : (byte)0;
-                _log.Warning(
+                LogCalibrationProblem(quiet,
                     $"Calibration report from {GetProductNameForLog(device)} was not valid (report ID 0x{reportId:X2}, {raw.Length} byte(s)); calibration unavailable");
                 return null;
             }
@@ -126,6 +144,21 @@ public static class FeatureReader
         {
             _log.Error($"GetFeatureReport(0x20) failed for {GetProductNameForLog(device)}", ex);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Logs a rejected calibration report: a warning, or Debug for a repeated retry.
+    /// </summary>
+    private static void LogCalibrationProblem(bool quiet, string message)
+    {
+        if (quiet)
+        {
+            _log.Debug(message);
+        }
+        else
+        {
+            _log.Warning(message);
         }
     }
 

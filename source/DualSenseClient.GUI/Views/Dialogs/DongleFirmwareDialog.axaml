@@ -6,7 +6,8 @@
              Width="460">
     <StackPanel Spacing="12">
         <StackPanel Spacing="4">
-            <TextBlock Text="{Binding StatusTitle}"
+            <TextBlock AutomationProperties.LiveSetting="Polite"
+                       Text="{Binding StatusTitle}"
                        FontWeight="SemiBold"
                        TextWrapping="Wrap" />
             <TextBlock Text="{Binding StatusDetail}"
@@ -17,7 +18,8 @@
                     Spacing="4">
             <TextBlock Text="{DynamicResource DongleFirmwareDialog.VolumePicker.Label}"
                        FontWeight="SemiBold" />
-            <ComboBox ItemsSource="{Binding Volumes}"
+            <ComboBox AutomationProperties.Name="{DynamicResource DongleFirmwareDialog.VolumePicker.Label}"
+                      ItemsSource="{Binding Volumes}"
                       SelectedItem="{Binding SelectedVolume, Mode=TwoWay}"
                       IsEnabled="{Binding !IsBusy}"
                       HorizontalAlignment="Stretch">

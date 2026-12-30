@@ -4,8 +4,8 @@
 
 === "Windows"
 
-    - Windows 10 or later
-    - [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) — the Windows build is framework-dependent
+    - Windows 10 (x64); see [Tested Environments](#tested-environments) for other versions
+    - [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) — the Windows build is framework-dependent and does not start with an older .NET version
 
 === "Linux"
 
@@ -24,6 +24,21 @@ Optional components:
 See the [Emulation guide](guides/virtual-controller.md) for a full walkthrough.
 
 You will also need a **PlayStation 5 DualSense controller**, connected via wired USB or Bluetooth. A **DS5Dongle** USB bridge also works and needs no extra driver — see the [DS5Dongle Bridge guide](guides/dongle.md).
+
+### Tested Environments
+
+Version 1.1.0-beta was tested by hand only in the first row. "Not tested" means nobody has tried it, not that it is known to fail.
+
+| Environment | Status |
+| --- | --- |
+| Windows 10 22H2 x64, .NET 10.0.16 Desktop Runtime, standard DualSense over USB | Tested |
+| Same computer, over Bluetooth | Tested in the app; not tested in a game |
+| Windows 11 | Not tested |
+| A computer without .NET 10 | Not tested; the .NET 10 Desktop Runtime is required |
+| .NET 9 or older only | Not supported |
+| Windows older than 10, or 32-bit or ARM64 Windows | Not tested; no build is provided for 32-bit or ARM64 |
+| Linux | Not tested for this version |
+| DualSense Edge, DS5Dongle | Not tested for this version |
 
 ---
 

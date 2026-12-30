@@ -169,6 +169,20 @@ public class DualSenseDeviceInputCrcTests
         Assert.That(frames, Is.Zero);
     }
 
+    [Test]
+    public void BluetoothInput_MicrophoneSubscriberThrows_DoesNotEscapeAndOthersReceive()
+    {
+        using DualSenseDevice device = CreateDevice();
+        int frames = 0;
+        device.MicrophoneFrameReceived += _ => throw new InvalidOperationException("subscriber failure");
+        device.MicrophoneFrameReceived += _ => frames++;
+
+        byte[] report = CreateMicrophoneReport();
+
+        Assert.DoesNotThrow(() => device.ProcessInputReport(report, report.Length));
+        Assert.That(frames, Is.EqualTo(1));
+    }
+
     private static void UpdateCrc(byte[] report)
     {
         uint crc = DualSenseCRC32.Compute(report, 0, 74, DualSenseCRC32.InputReportSeed);

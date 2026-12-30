@@ -740,6 +740,98 @@ public sealed class UsbIpServerTests
     }
 
     [Test]
+    public void TimerResolution_NothingAttached_IsNotHeld()
+    {
+        using ServerHarness harness = new ServerHarness(new TestVirtualUsbDevice());
+        ResolutionCounter counter = new ResolutionCounter(harness.Server);
+        using (UsbIpClient client = harness.Connect())
+        {
+            client.Send(CreateDevListRequest());
+            client.ReadExactly(DevListReplySize);
+        }
+
+        harness.Server.Stop();
+
+        Assert.That(counter.Acquired, Is.Zero);
+        Assert.That(counter.Released, Is.Zero);
+    }
+
+    [Test]
+    public void TimerResolution_Detach_IsHeldWhileAttachedAndReleasedOnce()
+    {
+        using ServerHarness harness = new ServerHarness(new TestVirtualUsbDevice());
+        ResolutionCounter counter = new ResolutionCounter(harness.Server);
+        using (UsbIpClient client = harness.Connect())
+        {
+            ImportDevice(client, TestBusId);
+            SendBarrier(client, 300);
+
+            Assert.That(counter.Acquired, Is.EqualTo(1));
+            Assert.That(counter.Released, Is.Zero);
+        }
+
+        Assert.That(counter.WaitForRelease(), Is.True);
+        harness.Server.Stop(); // every teardown has run: no second release
+        Assert.That(counter.Acquired, Is.EqualTo(1));
+        Assert.That(counter.Released, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TimerResolution_AbruptDisconnect_IsReleasedOnce()
+    {
+        using ServerHarness harness = new ServerHarness(new TestVirtualUsbDevice());
+        ResolutionCounter counter = new ResolutionCounter(harness.Server);
+        using UsbIpClient client = harness.Connect();
+        ImportDevice(client, TestBusId);
+        SendInterruptInSubmit(client, 310, 64);
+        SendBarrier(client, 311);
+
+        client.Abort();
+
+        Assert.That(counter.WaitForRelease(), Is.True);
+        harness.Server.Stop();
+        Assert.That(counter.Acquired, Is.EqualTo(1));
+        Assert.That(counter.Released, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TimerResolution_ServerDisposeWhileAttached_IsReleasedOnce()
+    {
+        using ServerHarness harness = new ServerHarness(new TestVirtualUsbDevice());
+        ResolutionCounter counter = new ResolutionCounter(harness.Server);
+        using UsbIpClient client = harness.Connect();
+        ImportDevice(client, TestBusId);
+        SendBarrier(client, 320);
+
+        harness.Server.Dispose();
+
+        Assert.That(counter.Acquired, Is.EqualTo(1));
+        Assert.That(counter.Released, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void TimerResolution_PacerStartThrows_IsReleasedOnce()
+    {
+        using UsbIpServer server = new UsbIpServer(new UsbIpServerOptions
+        {
+            ListenEndPoint = new IPEndPoint(IPAddress.Loopback, 0),
+            TimeProvider = new ThrowingTimerProvider(),
+            InterruptInterval = Interval
+        });
+        ResolutionCounter counter = new ResolutionCounter(server);
+        server.Start();
+        server.AddDevice(TestBusId, new TestVirtualUsbDevice());
+        using UsbIpClient client = new UsbIpClient(server.BoundEndPoint);
+        ImportDevice(client, TestBusId); // the reply precedes the pacer start
+
+        Assert.That(client.WaitForRemoteClose(CommunicationTimeoutMilliseconds), Is.True);
+        Assert.That(counter.WaitForRelease(), Is.True);
+        server.Stop();
+        Assert.That(counter.Acquired, Is.EqualTo(1));
+        Assert.That(counter.Released, Is.EqualTo(1));
+    }
+
+    [Test]
     public void AddRemoveDevice_TracksBusIdsAndRejectsMalformedOrDuplicateIds()
     {
         using UsbIpServer server = new UsbIpServer(new UsbIpServerOptions());
@@ -918,6 +1010,55 @@ public sealed class UsbIpServerTests
     /// <param name="client">Connected test client.</param>
     /// <returns>The parsed return header.</returns>
     private static RetFrame ReadRetFrame(UsbIpClient client) => new RetFrame(client.ReadExactly(UsbIpProtocol.HeaderSize));
+
+    /// <summary>
+    /// Counts one server's timer resolution calls in place of the process-wide
+    /// <c>TimerResolution</c>, which other tests use in parallel.
+    /// </summary>
+    private sealed class ResolutionCounter
+    {
+        private int _acquired;
+
+        private int _released;
+
+        /// <summary>Takes over the timer resolution calls of <paramref name="server"/>.</summary>
+        /// <param name="server">Server whose sessions are counted.</param>
+        public ResolutionCounter(UsbIpServer server)
+        {
+            server.AcquireTimerResolution = () => Interlocked.Increment(ref _acquired);
+            server.ReleaseTimerResolution = () => Interlocked.Increment(ref _released);
+        }
+
+        /// <summary>Number of references taken.</summary>
+        public int Acquired
+        {
+            get
+            {
+                return Volatile.Read(ref _acquired);
+            }
+        }
+
+        /// <summary>Number of references given back.</summary>
+        public int Released
+        {
+            get
+            {
+                return Volatile.Read(ref _released);
+            }
+        }
+
+        /// <summary>Waits for a session teardown to give a reference back.</summary>
+        /// <returns><see langword="true"/> when one was released in time.</returns>
+        public bool WaitForRelease() => SpinWait.SpinUntil(() => Released > 0, CommunicationTimeoutMilliseconds);
+    }
+
+    /// <summary>Clock whose timers cannot be created: makes the pacer start fail.</summary>
+    private sealed class ThrowingTimerProvider : TimeProvider
+    {
+        /// <inheritdoc/>
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            throw new InvalidOperationException("no timer");
+    }
 
     /// <summary>
     /// Device whose input report request always throws; drives the server's containment path that
@@ -1101,6 +1242,13 @@ public sealed class UsbIpServerTests
             {
                 _stream.ReadTimeout = previousTimeout;
             }
+        }
+
+        /// <summary>Resets the connection instead of closing it, like a host that vanished.</summary>
+        public void Abort()
+        {
+            _client.Client.LingerState = new LingerOption(true, 0);
+            _client.Client.Close();
         }
 
         /// <summary>Closes the connection.</summary>

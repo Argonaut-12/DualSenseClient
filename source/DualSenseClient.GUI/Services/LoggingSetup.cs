@@ -16,6 +16,11 @@ internal static class LoggingSetup
     private static FileLogSink? _fileSink;
 
     /// <summary>
+    /// The warnings and errors of this session.
+    /// </summary>
+    public static RecentProblemsLogSink RecentProblems { get; } = new RecentProblemsLogSink();
+
+    /// <summary>
     /// Gets the full path used for the application log file.
     /// </summary>
     public static string LogPath
@@ -55,14 +60,14 @@ internal static class LoggingSetup
         {
             _fileSink = new FileLogSink(LogPath);
             DualSenseClientLogger.Configure(level,
-                new CompositeLogSink(new ConsoleLogSink(), _fileSink));
+                new CompositeLogSink(new ConsoleLogSink(), _fileSink, RecentProblems));
         }
         catch (Exception ex)
         {
             // File logging is best-effort: a bad path or an unavailable log directory
             // must never stop the application from starting.
             _fileSink = null;
-            DualSenseClientLogger.Configure(level, new ConsoleLogSink());
+            DualSenseClientLogger.Configure(level, new CompositeLogSink(new ConsoleLogSink(), RecentProblems));
             DualSenseClientLogger.For(nameof(LoggingSetup))
                 .Warning("File logging is unavailable; continuing with console output only", ex);
         }

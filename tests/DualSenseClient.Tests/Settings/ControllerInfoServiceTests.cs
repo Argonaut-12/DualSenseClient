@@ -454,4 +454,17 @@ public class ControllerInfoServiceTests
         });
         Assert.That(service.Settings.Controllers, Is.Empty);
     }
+
+    [Test]
+    public void Save_BeforeLoad_KeepsStoredControllers()
+    {
+        CreateService().RegisterController("AA:BB:CC:DD:EE:FF", @"\\?\HID#VID_054C#1", "Stored");
+
+        CreateService().Save();
+
+        Assert.That(CreateService().Settings.Controllers.Select(c => c.Name), Is.EqualTo(new[]
+        {
+            "Stored"
+        }));
+    }
 }

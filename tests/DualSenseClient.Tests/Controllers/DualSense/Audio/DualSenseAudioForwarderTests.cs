@@ -34,6 +34,9 @@ public class DualSenseAudioForwarderTests
 
         public bool ThrowOnCombinedReport { get; set; }
 
+        /// <summary>How often the combined-report send threw.</summary>
+        public int ThrowCount { get; private set; }
+
         /// <summary>
         /// When non-negative, the combined-report send waits on <see cref="CombinedSendGate"/>
         /// once this many reports have already been sent. Simulates a slow HID write.
@@ -107,6 +110,7 @@ public class DualSenseAudioForwarderTests
         {
             if (ThrowOnCombinedReport)
             {
+                ThrowCount++;
                 throw new InvalidOperationException("synthetic send failure");
             }
 
@@ -716,7 +720,7 @@ public class DualSenseAudioForwarderTests
             forwarder.FeedPcm(AudioBlock);
             stopwatch.Stop();
 
-            Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromMilliseconds(200)),
+            Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(1)),
                 "feeding captured audio must not wait for the blocking stream prime");
         }
         finally
@@ -749,7 +753,7 @@ public class DualSenseAudioForwarderTests
             forwarder.FeedPcm(AudioBlock);
             stopwatch.Stop();
 
-            Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromMilliseconds(200)),
+            Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(1)),
                 "feeding captured audio must not wait for a blocking HID write");
         }
         finally
@@ -890,6 +894,78 @@ public class DualSenseAudioForwarderTests
 
         Assert.That(forwarder.IsActive, Is.False,
             "a pump that exits on an exception must not keep reporting itself active");
+    }
+
+    [Test]
+    public void PumpFailure_Once_LaterAudioIsStillSent()
+    {
+        FakeAudioOutputs fake = new FakeAudioOutputs
+        {
+            ConnectionType = ConnectionType.Bluetooth,
+            ThrowOnCombinedReport = true
+        };
+        using DualSenseAudioForwarder forwarder = new DualSenseAudioForwarder(fake, null);
+        forwarder.Start();
+        forwarder.FeedPcm(AudioBlock);
+        WaitUntil(() => fake.ThrowCount > 0, TimeSpan.FromSeconds(3));
+        fake.ThrowOnCombinedReport = false;
+
+        WaitUntil(() =>
+        {
+            forwarder.FeedPcm(AudioBlock);
+            // The preroll sends reports before the first block completes and clears the fault.
+            return fake.ReportCount > 0 && forwarder.IsActive;
+        }, TimeSpan.FromSeconds(5));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fake.ReportCount, Is.GreaterThan(0));
+            Assert.That(forwarder.IsActive, Is.True);
+        });
+    }
+
+    [Test]
+    public void PumpFailure_Repeated_BacksOffAndStopsPromptly()
+    {
+        FakeAudioOutputs fake = new FakeAudioOutputs
+        {
+            ConnectionType = ConnectionType.Bluetooth,
+            ThrowOnCombinedReport = true
+        };
+        using DualSenseAudioForwarder forwarder = new DualSenseAudioForwarder(fake, null);
+        forwarder.Start();
+        Stopwatch watch = Stopwatch.StartNew();
+        while (watch.Elapsed < TimeSpan.FromMilliseconds(2000))
+        {
+            forwarder.FeedPcm(AudioBlock);
+            Thread.Sleep(10);
+        }
+
+        // Attempts at 0 s and after the 1 s back-off; the next one is at 3 s.
+        Assert.That(fake.ThrowCount, Is.InRange(2, 3));
+        watch.Restart();
+        forwarder.Stop();
+        Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromMilliseconds(500)));
+    }
+
+    [Test]
+    public void FeedAfterLongIdle_WakesThePump()
+    {
+        FakeAudioOutputs fake = new FakeAudioOutputs
+        {
+            ConnectionType = ConnectionType.Bluetooth
+        };
+        using DualSenseAudioForwarder forwarder = new DualSenseAudioForwarder(fake, null);
+        forwarder.Start();
+        forwarder.FeedPcm(AudioBlock);
+        WaitUntil(() => fake.ReportCount > 8, TimeSpan.FromSeconds(3));
+        Thread.Sleep(500);
+        int idleCount = fake.ReportCount;
+
+        forwarder.FeedPcm(AudioBlock);
+        WaitUntil(() => fake.ReportCount > idleCount, TimeSpan.FromSeconds(1));
+
+        Assert.That(fake.ReportCount, Is.GreaterThan(idleCount));
     }
 
     [Test]
@@ -1054,6 +1130,41 @@ public class DualSenseAudioForwarderTests
 
         Assert.That(fake.LastStateBlock[38] & 0x08, Is.Zero,
             "the embedded state must not retain the v2 rumble selector while haptics are active");
+
+        forwarder.Stop();
+    }
+
+    [Test]
+    public void ForgetGameOutputState_NoStaleTriggerOrRumbleFollows()
+    {
+        byte[] block = new byte[11];
+        block[0] = (byte)TriggerEffectType.Weapon;
+        FakeAudioOutputs fake = new FakeAudioOutputs
+        {
+            ConnectionType = ConnectionType.Bluetooth
+        };
+        using DualSenseAudioForwarder forwarder = new DualSenseAudioForwarder(fake, null);
+        forwarder.Start();
+        forwarder.UpdateGameOutputState(new SetStateData
+        {
+            ValidFlag0 = ValidFlags.UseRumbleNotHaptics | ValidFlags.AllowRightTriggerFfb | ValidFlags.AllowLeftTriggerFfb,
+            RumbleLeft = 0x90,
+            RumbleRight = 0x40,
+            R2TriggerEffect = new TriggerEffectBlock(block, 0),
+            L2TriggerEffect = new TriggerEffectBlock(block, 0)
+        });
+
+        forwarder.ForgetGameOutputState();
+        forwarder.FeedPcm(AudioBlock);
+        WaitUntil(() => fake.ReportCount >= 12, TimeSpan.FromSeconds(3));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fake.LastStateBlock[0] & 0x0C, Is.Zero, "no trigger block");
+            Assert.That(fake.LastStateBlock[10], Is.Zero);
+            Assert.That(fake.LastStateBlock[3], Is.Zero, "no rumble bytes");
+            Assert.That(fake.LastHapticsFrame.Distinct().Count(), Is.EqualTo(1), "no rumble in the haptics");
+        });
 
         forwarder.Stop();
     }

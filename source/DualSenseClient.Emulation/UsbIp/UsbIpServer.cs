@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using DualSenseClient.Core.Utilities;
 using DualSenseClient.Emulation.Core;
 
 namespace DualSenseClient.Emulation.UsbIp;
@@ -166,6 +167,12 @@ public sealed class UsbIpServer : IDisposable
             }
         }
     }
+
+    /// <summary>Raises the timer resolution for one attached session; replaced by tests to count the calls.</summary>
+    internal Action AcquireTimerResolution { get; set; } = TimerResolution.AddRef;
+
+    /// <summary>Gives back what <see cref="AcquireTimerResolution"/> took.</summary>
+    internal Action ReleaseTimerResolution { get; set; } = TimerResolution.Release;
 
     /// <summary>Bus ids of the registered devices, in registration order.</summary>
     public IReadOnlyList<string> BusIds
@@ -553,6 +560,9 @@ public sealed class UsbIpServer : IDisposable
 
         private bool _isTornDown;
 
+        /// <summary>Whether this session holds its timer resolution reference; only touched by the session loop.</summary>
+        private bool _holdsTimerResolution;
+
         /// <summary>Creates the session of one accepted client.</summary>
         /// <param name="server">Owning server.</param>
         /// <param name="client">Accepted client connection.</param>
@@ -685,6 +695,11 @@ public sealed class UsbIpServer : IDisposable
             // The pacers start after the reply so a tick can never overtake the handshake reply
             // on the wire; every later frame is written behind it by the session loop's ordering.
             _device = registration.Device;
+
+            // Windows fires 1 ms timers every ~15.6 ms unless the resolution is raised, which
+            // would delay every paced report; the teardown releases this, also when a start fails.
+            _server.AcquireTimerResolution();
+            _holdsTimerResolution = true;
             StartPacers();
             StartIsoSchedulers();
             _server._logger?.Log(EmulationLogLevel.Information, $"Device \"{busId}\" imported.");
@@ -1691,9 +1706,9 @@ public sealed class UsbIpServer : IDisposable
 
         /// <summary>
         /// Marks the session torn down, stops the isochronous schedulers (dropping their pending
-        /// transfers without completions), stops the pacers, cancels every pending queued transfer
-        /// and releases the socket; runs once, after the session loop returns, whatever ended the
-        /// session. The torn-down flag is raised before the schedulers stop, so a completion that
+        /// transfers without completions), stops the pacers, releases the timer resolution, cancels
+        /// every pending queued transfer and releases the socket; runs once, after the session loop
+        /// returns, whatever ended the session. The torn-down flag is raised before the schedulers stop, so a completion that
         /// races the teardown never sends.
         /// </summary>
         private void Teardown()
@@ -1717,6 +1732,12 @@ public sealed class UsbIpServer : IDisposable
             }
 
             _pacers.Clear();
+            if (_holdsTimerResolution)
+            {
+                _holdsTimerResolution = false;
+                _server.ReleaseTimerResolution();
+            }
+
             foreach (InterruptEndpoint endpoint in _interruptInEndpoints.Values)
             {
                 endpoint.Clear();

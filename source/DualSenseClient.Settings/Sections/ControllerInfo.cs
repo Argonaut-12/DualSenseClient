@@ -66,4 +66,11 @@ public class ControllerInfo
     /// </summary>
     [JsonPropertyName("vibration")]
     public VibrationSettings Vibration { get; set; } = new VibrationSettings();
+
+    /// <summary>
+    /// Gets or sets the measured stick calibration, or <c>null</c> when none was made.
+    /// </summary>
+    [JsonPropertyName("stick_calibration")]
+    [JsonConverter(typeof(StickCalibrationSettingsConverter))]
+    public StickCalibrationSettings? StickCalibration { get; set; }
 }

@@ -12,17 +12,18 @@ using SoundFlow.Structs;
 namespace DualSenseClient.Controllers.DualSense.Audio.Windows;
 
 /// <summary>
-/// Renders 4-channel 48 kHz PCM to the physical DualSense's UAC1 render endpoint
-/// (its Windows audio endpoint): audio on channels 1/2, haptics on channels 3/4.
-/// Opens the endpoint exclusively as quadraphonic 16-bit — falling back to shared
-/// quadraphonic, then shared stereo (haptics dropped) — and feeds it from a bounded
-/// queue that drops on overflow so a slow producer cannot stall the pump.
+/// Renders 48 kHz PCM to the physical DualSense's UAC1 render endpoint (its Windows audio
+/// endpoint). The caller feeds 4 channels (audio on 1/2, haptics on 3/4); on Windows the
+/// stream is 8-channel with the haptics on 5/6, elsewhere it keeps the 4-channel layout.
+/// Opens the endpoint shared, so other programs keep playing on the controller, then
+/// exclusive, then as shared stereo (haptics dropped), and feeds it from a bounded queue
+/// that drops on overflow so a slow producer cannot stall the pump.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The endpoint only accepts 16-bit PCM in exclusive mode, and haptics ride channels
-/// 3/4 (channel mask <c>0x33</c> = FL/FR/BL/BR). The queue format must match the
-/// open format; samples are delivered as float regardless of the device format.
+/// The haptic pair begins at half the stream's channel count: a 4-channel stream loses the
+/// left actuator on Windows. The queue format must match the open format; samples are
+/// delivered as float regardless of the device format.
 /// </para>
 /// </remarks>
 public sealed class DualSenseUsbAudioTarget : IDisposable
@@ -33,9 +34,9 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
     public const int FramesPerBlock = DualSenseBtAudioPipeline.FramesPerBlock;
 
     /// <summary>
-    /// Interleaved samples in one 4-channel block.
+    /// Channels of the haptics-capable stream; the haptic pair begins at half of them.
     /// </summary>
-    private const int QuadBlockSamples = FramesPerBlock * 4;
+    private static readonly int HapticStreamChannels = OperatingSystem.IsWindows() ? 8 : 4;
 
     /// <summary>
     /// Interleaved samples in one stereo block.
@@ -43,20 +44,19 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
     private const int StereoBlockSamples = FramesPerBlock * 2;
 
     /// <summary>
-    /// DualSense UAC render endpoint format: 48 kHz quadraphonic 16-bit. The endpoint is a
-    /// UAC1 device that only accepts 16-bit PCM in exclusive mode, and haptics ride
-    /// channels 3/4 (channel mask <c>0x33</c> = FL/FR/BL/BR).
+    /// Haptics-capable DualSense render format: 48 kHz 16-bit, 7.1 on Windows
+    /// (FL/FR/FC/LFE/BL/BR/SL/SR) and quadraphonic elsewhere.
     /// </summary>
-    private static readonly AudioFormat QuadFormat = new AudioFormat
+    private static readonly AudioFormat HapticFormat = new AudioFormat
     {
         Format = SampleFormat.S16,
-        Channels = 4,
-        Layout = ChannelLayout.Quad,
+        Channels = HapticStreamChannels,
+        Layout = OperatingSystem.IsWindows() ? ChannelLayout.Surround71 : ChannelLayout.Quad,
         SampleRate = DualSenseBtAudioPipeline.SampleRate
     };
 
     /// <summary>
-    /// Stereo fallback format for endpoints that refuse 4-channel streams.
+    /// Stereo fallback format for endpoints that refuse multichannel streams.
     /// </summary>
     private static readonly AudioFormat StereoFormat = new AudioFormat
     {
@@ -115,15 +115,15 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
     private AudioPlaybackDevice? _device;
 
     /// <summary>
-    /// Whether the opened stream is 4-channel (audio on channels 1/2, haptics on 3/4)
-    /// rather than the shared stereo fallback.
+    /// Whether the opened stream carries the haptic pair rather than being the shared stereo
+    /// fallback.
     /// </summary>
-    private bool _fourChannel;
+    private bool _hasHaptics;
 
     /// <summary>
-    /// Scratch buffer for one 4-channel block converted to float.
+    /// Scratch buffer for one haptics-capable block; channels never written stay zero.
     /// </summary>
-    private readonly float[] _quadScratch = new float[QuadBlockSamples];
+    private readonly float[] _hapticScratch = new float[FramesPerBlock * HapticStreamChannels];
 
     /// <summary>
     /// Scratch buffer for one stereo block converted to float.
@@ -151,10 +151,10 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
     }
 
     /// <summary>
-    /// Finds the physical DualSense render endpoint and opens it, preferring exclusive
-    /// quadraphonic 16-bit (audio + haptics), falling back to shared quadraphonic and
-    /// then shared stereo (audio only). Returns <c>false</c> when no endpoint is
-    /// available. Safe to call repeatedly: re-opens after a stop.
+    /// Finds the physical DualSense render endpoint and opens it with the haptic pair,
+    /// shared first and then exclusive, falling back to shared stereo (audio only). Returns
+    /// <c>false</c> when no endpoint is available. Safe to call repeatedly: re-opens after a
+    /// stop.
     /// </summary>
     public bool Start()
     {
@@ -172,16 +172,16 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
                 return false;
             }
 
-            if (!TryOpen(endpoint.Value, QuadFormat, CreateExclusiveQuadConfig(), true)
-                && !TryOpen(endpoint.Value, QuadFormat, null, true))
+            if (!TryOpen(endpoint.Value, HapticFormat, null, true)
+                && !TryOpen(endpoint.Value, HapticFormat, CreateExclusiveConfig(), true))
             {
-                _log.Info($"Shared quadraphonic stream unavailable for '{endpoint.Value.Name}'; falling back to shared stereo — haptics are dropped");
+                _log.Info($"No multichannel stream on '{endpoint.Value.Name}'; falling back to shared stereo — haptics are dropped");
                 TryOpen(endpoint.Value, StereoFormat, null, false);
             }
 
             if (_player is not null)
             {
-                _log.Debug($"USB audio forwarding started on '{endpoint.Value.Name}' ({(_fourChannel ? "quadraphonic" : "stereo")})");
+                _log.Debug($"USB audio forwarding started on '{endpoint.Value.Name}' ({(_hasHaptics ? $"{HapticStreamChannels}-channel" : "stereo")})");
             }
             else
             {
@@ -206,33 +206,35 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
                 return;
             }
 
+            float[] scratch = _hasHaptics ? _hapticScratch : _stereoScratch;
             int frames = interleavedQuad.Length / 4;
             for (int block = 0; block + FramesPerBlock <= frames; block += FramesPerBlock)
             {
-                int offset = block * 4;
-                if (_fourChannel)
-                {
-                    for (int i = 0; i < FramesPerBlock; i++)
-                    {
-                        int o = i * 4;
-                        _quadScratch[o] = interleavedQuad[offset + i * 4] / 32768f;
-                        _quadScratch[o + 1] = interleavedQuad[offset + i * 4 + 1] / 32768f;
-                        _quadScratch[o + 2] = interleavedQuad[offset + i * 4 + 2] / 32768f;
-                        _quadScratch[o + 3] = interleavedQuad[offset + i * 4 + 3] / 32768f;
-                    }
+                ExpandBlock(interleavedQuad.Slice(block * 4, FramesPerBlock * 4), scratch);
+                _queue.AddSamples(scratch);
+            }
+        }
+    }
 
-                    _queue.AddSamples(_quadScratch);
-                }
-                else
-                {
-                    for (int i = 0; i < FramesPerBlock; i++)
-                    {
-                        _stereoScratch[i * 2] = interleavedQuad[offset + i * 4] / 32768f;
-                        _stereoScratch[i * 2 + 1] = interleavedQuad[offset + i * 4 + 1] / 32768f;
-                    }
-
-                    _queue.AddSamples(_stereoScratch);
-                }
+    /// <summary>
+    /// Converts one 4-channel block into the stream's layout: audio on channels 1/2 and,
+    /// when there are more than two, haptics from half the channel count on. Other channels
+    /// are left untouched.
+    /// </summary>
+    /// <param name="interleavedQuad">The 512-frame four-channel source block.</param>
+    /// <param name="output">The 512-frame target block; its length sets the channel count.</param>
+    internal static void ExpandBlock(ReadOnlySpan<short> interleavedQuad, Span<float> output)
+    {
+        int channels = output.Length / FramesPerBlock;
+        for (int i = 0; i < FramesPerBlock; i++)
+        {
+            int o = i * channels;
+            output[o] = interleavedQuad[i * 4] / 32768f;
+            output[o + 1] = interleavedQuad[i * 4 + 1] / 32768f;
+            if (channels > 2)
+            {
+                output[o + channels / 2] = interleavedQuad[i * 4 + 2] / 32768f;
+                output[o + channels / 2 + 1] = interleavedQuad[i * 4 + 3] / 32768f;
             }
         }
     }
@@ -257,7 +259,7 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
     /// refuses the stream (e.g. exclusive mode is not supported), so callers can
     /// fall back to another configuration.
     /// </summary>
-    private bool TryOpen(DeviceInfo endpoint, AudioFormat format, MiniAudioDeviceConfig? config, bool fourChannel)
+    private bool TryOpen(DeviceInfo endpoint, AudioFormat format, MiniAudioDeviceConfig? config, bool hasHaptics)
     {
         AudioPlaybackDevice? device = null;
         SoundPlayer? player = null;
@@ -275,7 +277,7 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
             _player = player;
             _queue = queue;
             _device = device;
-            _fourChannel = fourChannel;
+            _hasHaptics = hasHaptics;
             return true;
         }
         catch (Exception ex)
@@ -298,14 +300,14 @@ public sealed class DualSenseUsbAudioTarget : IDisposable
         _device = null;
         _player?.Dispose();
         _player = null;
-        _fourChannel = false;
+        _hasHaptics = false;
     }
 
     /// <summary>
     /// SoundFlow device config that opens a WASAPI exclusive stream with no automatic
-    /// SRC, asserting the exact quadraphonic 16-bit format the DualSense endpoint needs.
+    /// SRC, asserting the exact multichannel 16-bit format requested.
     /// </summary>
-    private static MiniAudioDeviceConfig CreateExclusiveQuadConfig()
+    private static MiniAudioDeviceConfig CreateExclusiveConfig()
     {
         return new MiniAudioDeviceConfig
         {

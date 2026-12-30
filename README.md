@@ -28,6 +28,8 @@ DualSense Client
 
 ---
 
+> **This is an unofficial fork** of [DualSenseClient](https://github.com/DualSenseClient/DualSenseClient). See [Changes in This Fork](docs/fork-changes.md) for what was added and fixed, and for what has and has not been tested. The badges, documentation site and downloads above belong to the original project.
+
 ## Overview
 
 **DualSense Client** is an open-source management tool for the **PlayStation 5 DualSense Controller** on Windows and Linux. It provides lightbar and LED control, profile management, real-time input monitoring, rumble and adaptive trigger output, and audio playback to the controller's speaker and haptics. It can also create virtual controllers (Xbox 360, DualShock 4, or DualSense) through its built-in emulation engine on Windows and Linux, and hide physical controllers from other applications via HidHide on Windows or the Linux helper on Linux. Built with .NET 10 and Avalonia, it connects over USB, Bluetooth, or a DS5Dongle USB bridge through HIDAPI with no drivers required.
@@ -107,7 +109,6 @@ See the [DS5Dongle Bridge guide](https://dualsenseclient.github.io/DualSenseClie
 - Theme selection (System / Light / Dark / AMOLED / PlayStation) with an optional Mica backdrop on Windows 11
 - Language selection (English currently; additional languages supported by the localization framework)
 - Desktop notification preferences for connection, low battery, and charge events
-- Stable or nightly update channel with optional automatic daily checks
 - Configurable logging level with console and date-rotated file logging
 
 ### Virtual Controller Emulation
@@ -129,7 +130,7 @@ See the [DS5Dongle Bridge guide](https://dualsenseclient.github.io/DualSenseClie
 
 ### Prerequisites
 
-- **Windows 10 or later** with the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (the Windows build is framework-dependent)
+- **Windows 10 (x64)** with the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (the Windows build is framework-dependent; older .NET versions cannot run it). See [Tested Environments](docs/installation.md#tested-environments) for what has and has not been tested
 - **Linux** — no .NET installation required (self-contained build)
 - **PipeWire** (Linux audio forwarding) — required for the system-output and specific-application sources; install the standard PipeWire packages so `pw-record`, `pw-dump`, and `pw-link` are on `PATH`
 - **PlayStation 5 DualSense controller** (wired USB, Bluetooth, or DS5Dongle USB bridge)

@@ -17,6 +17,8 @@ public class DualSenseDeviceVibrationSettingsTests
 
         public int WriteCount { get; private set; }
 
+        public bool FailWrites { get; set; }
+
         public ushort VendorId
         {
             get
@@ -55,6 +57,11 @@ public class DualSenseDeviceVibrationSettingsTests
 
         public int Write(byte[] buffer, int offset, int count)
         {
+            if (FailWrites)
+            {
+                throw new HidException("test write failure");
+            }
+
             LastWrite = (byte[])buffer.Clone();
             LastWriteCount = count;
             WriteCount++;
@@ -277,6 +284,57 @@ public class DualSenseDeviceVibrationSettingsTests
             Assert.That(hid.LastWrite![1 + 1], Is.EqualTo((byte)ValidFlags.AllowMotorPowerLevel));
             Assert.That(hid.LastWrite[1 + 36], Is.Zero);
         });
+    }
+
+    [Test]
+    public void ApplyVibrationSettings_DisableWriteFails_NextApplySendsTheClear()
+    {
+        CapturingHidDevice hid = new CapturingHidDevice();
+        using DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(ConnectionType.Usb));
+        device.ApplyVibrationSettings(new VibrationSettings
+        {
+            MotorPowerLevelEnabled = true,
+            RumblePowerReduction = 12
+        });
+        hid.FailWrites = true;
+        device.ApplyVibrationSettings(new VibrationSettings());
+        Assert.That(device.HasPendingVibrationState, Is.True);
+        hid.FailWrites = false;
+        int writes = hid.WriteCount;
+
+        device.ApplyVibrationSettings(new VibrationSettings());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(hid.WriteCount, Is.EqualTo(writes + 1));
+            Assert.That(hid.LastWrite![1 + 1], Is.EqualTo((byte)ValidFlags.AllowMotorPowerLevel));
+            Assert.That(hid.LastWrite[1 + 36], Is.Zero);
+            Assert.That(device.HasPendingVibrationState, Is.False);
+        });
+        device.ApplyVibrationSettings(new VibrationSettings());
+        Assert.That(hid.WriteCount, Is.EqualTo(writes + 1));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void BluetoothAudioReport_WriteFails_KeepsThePendingState(bool prime)
+    {
+        CapturingHidDevice hid = new CapturingHidDevice();
+        using DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(ConnectionType.Bluetooth));
+        Assert.That(device.AudioLane.TryEnter(new object(), AudioPriority.Forwarder), Is.True);
+        device.ApplyVibrationSettings(new VibrationSettings());
+        Action send = prime
+            ? () => device.SendBluetoothAudioPrime(new SetStateData())
+            : () => device.SendBluetoothAudioAndHaptics(new SetStateData(), new byte[BluetoothAudioReportBuilder.AudioPayloadSize],
+                new byte[BluetoothAudioReportBuilder.HapticsPayloadSize], BluetoothAudioRoute.Speaker);
+
+        hid.FailWrites = true;
+        send();
+        Assert.That(device.HasPendingVibrationState, Is.True);
+
+        hid.FailWrites = false;
+        send();
+        Assert.That(device.HasPendingVibrationState, Is.False);
     }
 
     [Test]

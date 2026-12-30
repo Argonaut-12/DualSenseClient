@@ -1,0 +1,50 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DualSenseClient.GUI.ViewModels"
+             xmlns:controls="clr-namespace:DualSenseClient.GUI.Controls"
+             x:Class="DualSenseClient.GUI.Controls.StickSideEditor"
+             x:DataType="vm:StickSideViewModel"
+             AutomationProperties.Name="{Binding Title}">
+    <StackPanel Spacing="8">
+        <TextBlock Text="{Binding Title}"
+                   FontWeight="SemiBold" />
+        <TextBlock Text="{DynamicResource CustomizationPage.Sticks.Deadzone}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <controls:SliderInput Minimum="0"
+                              Maximum="50"
+                              Value="{Binding Deadzone, Mode=TwoWay}">
+            <AutomationProperties.Name>
+                <MultiBinding StringFormat="{}{0}, {1}">
+                    <Binding Path="Title" />
+                    <DynamicResource ResourceKey="CustomizationPage.Sticks.Deadzone" />
+                </MultiBinding>
+            </AutomationProperties.Name>
+        </controls:SliderInput>
+        <TextBlock Text="{DynamicResource CustomizationPage.Sticks.Sensitivity}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <controls:SliderInput Minimum="-100"
+                              Maximum="100"
+                              Value="{Binding Sensitivity, Mode=TwoWay}">
+            <AutomationProperties.Name>
+                <MultiBinding StringFormat="{}{0}, {1}">
+                    <Binding Path="Title" />
+                    <DynamicResource ResourceKey="CustomizationPage.Sticks.Sensitivity" />
+                </MultiBinding>
+            </AutomationProperties.Name>
+        </controls:SliderInput>
+        <Grid ColumnDefinitions="*,*">
+            <TextBlock Grid.Column="0"
+                       Text="{DynamicResource CustomizationPage.Sticks.Sensitivity.Finer}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Column="1"
+                       Text="{DynamicResource CustomizationPage.Sticks.Sensitivity.Faster}"
+                       FontSize="12"
+                       TextAlignment="Right"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Grid>
+    </StackPanel>
+</UserControl>

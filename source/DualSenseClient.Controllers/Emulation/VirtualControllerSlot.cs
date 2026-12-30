@@ -162,10 +162,11 @@ public sealed class VirtualControllerSlot
     public void MarkStopped() => SetStatus(new EmulationStatus(EmulationMode.Off, false, null, null, State: EmulationState.Stopped));
 
     /// <summary>
-    /// Forwards the latest input report to the virtual controller.
+    /// Forwards the latest input report to the virtual controller, with the sticks adjusted.
     /// </summary>
     /// <param name="report">The latest physical input report.</param>
-    public void PushInput(InputReport report) => Virtual?.PushInput(report);
+    public void PushInput(InputReport report) =>
+        Virtual?.PushInput(Device.GyroAiming.Apply(Device.StickAdjustment.Apply(report)));
 
     /// <summary>
     /// Forwards the latest battery state to the virtual controller, re-stamping the
@@ -182,7 +183,7 @@ public sealed class VirtualControllerSlot
 
         if (latestInput is { } report)
         {
-            Virtual.PushInput(report);
+            PushInput(report);
         }
 
         Virtual.PushBattery(battery);

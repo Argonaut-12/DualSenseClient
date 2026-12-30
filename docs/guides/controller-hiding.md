@@ -27,6 +27,9 @@ The Linux helper creates a `dualsenseclient` group, a small root daemon, udev ru
 
 ![Hide this controller row on the Device Info page](../assets/images/controller-hiding.png)
 
+!!! note "Windows: closing the app"
+    A controller you hid is shown to other programs again when DualSense Client exits, and hidden again when it next starts. If the app crashes or is killed, the controller stays hidden until you start the app again and close it normally, or unhide it in HidHide. Controllers hidden by other tools are left alone.
+
 ## Typical Setup for Games
 
 1. Install the hiding backend for your platform:

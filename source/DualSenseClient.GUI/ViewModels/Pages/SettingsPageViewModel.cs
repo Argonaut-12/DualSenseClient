@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Runtime.ExceptionServices;
@@ -13,10 +14,13 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FluentAvalonia.UI.Controls;
 using Microsoft.Extensions.DependencyInjection;
+using DualSenseClient.Controllers.Devices;
 using DualSenseClient.Core.Models;
 using DualSenseClient.Core.Utilities;
+using DualSenseClient.Emulation.Windows;
 using DualSenseClient.GUI.Models.Items;
 using DualSenseClient.GUI.Services;
+using DualSenseClient.HidHide;
 using DualSenseClient.Logging;
 using DualSenseClient.Settings;
 using DualSenseClient.Settings.Sections;
@@ -51,6 +55,11 @@ public partial class SettingsPageViewModel : ObservableObject
     /// Service used to apply theme changes at runtime.
     /// </summary>
     private readonly ThemeService _themeService;
+
+    /// <summary>
+    /// The Windows startup registration.
+    /// </summary>
+    private readonly StartupService _startup;
 
     /// <summary>
     /// Popup service used to preview notifications.
@@ -334,6 +343,41 @@ public partial class SettingsPageViewModel : ObservableObject
     [ObservableProperty] private bool startInTray;
 
     /// <summary>
+    /// Whether Windows starts the application at sign-in. Read from and written to the registry by
+    /// <see cref="StartupService"/>; not a settings value.
+    /// </summary>
+    [ObservableProperty] private bool startWithWindows;
+
+    /// <summary>
+    /// Whether the "start with Windows" toggle is shown.
+    /// </summary>
+    public bool IsStartWithWindowsSupported
+    {
+        get
+        {
+            return _startup.IsSupported;
+        }
+    }
+
+    /// <summary>
+    /// Applies the choice, putting the toggle back and reporting it when the registry refuses.
+    /// </summary>
+    partial void OnStartWithWindowsChanged(bool oldValue, bool newValue)
+    {
+        if (_suppressUpdates || _startup.TrySetEnabled(newValue))
+        {
+            return;
+        }
+
+        _suppressUpdates = true;
+        StartWithWindows = oldValue;
+        _suppressUpdates = false;
+        _ = _messageBox.ShowErrorAsync(
+            LocalizationService.GetText("SettingsPage.Window.StartWithWindows.Error.Title"),
+            LocalizationService.GetText("SettingsPage.Window.StartWithWindows.Error.Message"));
+    }
+
+    /// <summary>
     /// Called after <see cref="StartInTray"/> changes. Persists the choice to settings.
     /// </summary>
     partial void OnStartInTrayChanged(bool oldValue, bool newValue)
@@ -585,6 +629,17 @@ public partial class SettingsPageViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Whether the update controls are shown (see <see cref="UpdateChecker.IsAvailable"/>).
+    /// </summary>
+    public bool IsUpdaterAvailable
+    {
+        get
+        {
+            return UpdateChecker.IsAvailable;
+        }
+    }
+
+    /// <summary>
     /// Whether the latest check found a newer release. While true the manual check button
     /// is replaced by the release button, which always points at the latest release found.
     /// In-memory only; a fresh check overwrites it.
@@ -609,6 +664,7 @@ public partial class SettingsPageViewModel : ObservableObject
     {
         _settingsService = App.Services.GetRequiredService<SettingsService>();
         _themeService = App.Services.GetRequiredService<ThemeService>();
+        _startup = App.Services.GetRequiredService<StartupService>();
         _popups = App.Services.GetRequiredService<INotificationPopupService>();
         _messageBox = App.Services.GetRequiredService<IMessageBoxService>();
         _dongleFirmwareDialog = App.Services.GetRequiredService<IDongleFirmwareDialogService>();
@@ -621,6 +677,142 @@ public partial class SettingsPageViewModel : ObservableObject
         {
             _suppressUpdates = false;
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────── Diagnostics
+    /// <summary>
+    /// This session's warnings and errors, newest first.
+    /// </summary>
+    public ObservableCollection<string> RecentProblems { get; } = [];
+
+    /// <summary>
+    /// Whether nothing has gone wrong this session.
+    /// </summary>
+    public bool HasNoRecentProblems
+    {
+        get
+        {
+            return RecentProblems.Count == 0;
+        }
+    }
+
+    /// <summary>
+    /// The name suggested for a diagnostics export.
+    /// </summary>
+    public static string DiagnosticsFileName
+    {
+        get
+        {
+            return $"DualSenseClient-diagnostics-{DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture)}.zip";
+        }
+    }
+
+    /// <summary>
+    /// Reads the recent problems again.
+    /// </summary>
+    [RelayCommand]
+    private void RefreshProblems()
+    {
+        RecentProblems.Clear();
+        foreach (LogProblem problem in LoggingSetup.RecentProblems.Snapshot())
+        {
+            RecentProblems.Add($"{problem.Time:HH:mm:ss}  {problem.Level}  {problem.Source}: {problem.Message}");
+        }
+
+        OnPropertyChanged(nameof(HasNoRecentProblems));
+    }
+
+    /// <summary>
+    /// Opens the log folder in the file manager.
+    /// </summary>
+    [RelayCommand]
+    private async Task OpenLogFolderAsync()
+    {
+        try
+        {
+            using Process? process = Process.Start(new ProcessStartInfo(Path.GetDirectoryName(LoggingSetup.LogPath)!)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Failed to open the log folder", ex);
+            await _messageBox.ShowErrorAsync(
+                LocalizationService.GetText("SettingsPage.Debug.OpenLogs.Error.Title"),
+                LocalizationService.GetText("SettingsPage.Debug.OpenLogs.Error.Message"));
+        }
+    }
+
+    /// <summary>
+    /// Writes the diagnostics ZIP to the chosen path and says how it went.
+    /// </summary>
+    /// <param name="path">The ZIP to create.</param>
+    /// <returns>A task that completes when the message is closed.</returns>
+    public async Task ExportDiagnosticsAsync(string path)
+    {
+        try
+        {
+            (DiagnosticsSnapshot snapshot, DiagnosticsScrubber scrubber) = CollectDiagnostics();
+            await Task.Run(() =>
+            {
+                if (OperatingSystem.IsWindows())
+                {
+                    snapshot = snapshot with
+                    {
+                        UsbIpDriverPresent = new VhciDeviceLocator().TryFind(out _)
+                    };
+                }
+
+                DiagnosticsArchive.Write(path, DiagnosticsReport.Build(snapshot), Path.GetDirectoryName(LoggingSetup.LogPath)!, scrubber);
+            });
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Failed to export diagnostics", ex);
+            await _messageBox.ShowErrorAsync(
+                LocalizationService.GetText("SettingsPage.Debug.Export.Error.Title"),
+                LocalizationService.GetText("SettingsPage.Debug.Export.Error.Message"));
+            return;
+        }
+
+        await _messageBox.ShowInfoAsync(
+            LocalizationService.GetText("SettingsPage.Debug.Export.Done.Title"),
+            LocalizationService.GetText("SettingsPage.Debug.Export.Done.Message"));
+    }
+
+    // Controller items belong to the UI thread, so their values are copied before the export leaves it.
+    private static (DiagnosticsSnapshot Snapshot, DiagnosticsScrubber Scrubber) CollectDiagnostics()
+    {
+        List<ControllerDiagnostics> controllers = [];
+        List<(string, string)> names = [];
+        foreach (ControllerItem item in App.Services.GetRequiredService<MainViewModel>().Controllers)
+        {
+            names.Add((item.DisplayName, "<controller>"));
+            controllers.Add(new ControllerDiagnostics(
+                item.IsDongle ? "Dongle" : item.ConnectionType.ToString(),
+                item.FirmwareInfo?.MainFirmwareVersion ?? "unknown",
+                item.Device.PollingRateHz,
+                (item.Device as DualSenseDevice)?.InputReport?.Battery.Percentage,
+                item.Device.ConnectionQuality));
+        }
+
+        names.AddRange(App.Services.GetRequiredService<ControllerInfoService>().Settings.Controllers.Select(c => (c.Name, "<controller>")));
+        names.AddRange(App.Services.GetRequiredService<ProfileService>().Settings.Profiles.Select(p => (p.Name, "<profile>")));
+        names.AddRange(App.Services.GetRequiredService<SpecialActionService>().Settings.Actions.Select(a => (a.Name, "<action>")));
+
+        DiagnosticsSnapshot snapshot = new DiagnosticsSnapshot(
+            DateTimeOffset.Now,
+            AppInfo.VersionWithCommit,
+            RuntimeInformation.OSDescription,
+            RuntimeInformation.FrameworkDescription,
+            controllers,
+            App.Services.GetService<IControllerHidingService>()?.IsAvailable,
+            null,
+            LoggingSetup.RecentProblems.Snapshot());
+        DiagnosticsScrubber scrubber = new DiagnosticsScrubber(Environment.UserName,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.MachineName, names);
+        return (snapshot, scrubber);
     }
 
     /// <summary>
@@ -651,6 +843,8 @@ public partial class SettingsPageViewModel : ObservableObject
     /// </summary>
     private void LoadSettings()
     {
+        RefreshProblems();
+
         // Languages
         CultureInfo[] supportedCultures = LocalizationService.GetSupportedLanguages();
         List<LanguageItem> languageItems = supportedCultures.Select(c => new LanguageItem(c)).ToList();
@@ -704,6 +898,7 @@ public partial class SettingsPageViewModel : ObservableObject
         // Tray behavior
         CloseToTray = _settingsService.Settings.Ui.CloseToTray;
         StartInTray = _settingsService.Settings.Ui.StartInTray;
+        StartWithWindows = _startup.IsEnabled;
         ShowBatteryPercentage = _settingsService.Settings.Ui.ShowBatteryPercentage;
 
         // Notifications
@@ -794,7 +989,7 @@ public partial class SettingsPageViewModel : ObservableObject
     [RelayCommand]
     private async Task CheckForUpdatesAsync()
     {
-        if (IsChecking)
+        if (IsChecking || !UpdateChecker.IsAvailable)
         {
             return;
         }
@@ -890,10 +1085,8 @@ public partial class SettingsPageViewModel : ObservableObject
                     LocalizationService.GetText("Notification.Update.Restart.Title"),
                     string.Format(LocalizationService.GetText("Notification.Update.Restart.Message"), release.Tag));
 
-                Process.Start(new ProcessStartInfo(exePath)
-                {
-                    UseShellExecute = true
-                });
+                // Program starts it after shutdown, so the two versions never run side by side.
+                Program.RestartPath = exePath;
                 App.IsExiting = true;
                 App.Desktop?.Shutdown();
             }

@@ -27,7 +27,8 @@
                             Content="True" />
                     </OnPlatform>
                 </Border.IsVisible>
-                <Image Source="/Assets/icon-transparent.png"
+                <Image AutomationProperties.AccessibilityView="Raw"
+                       Source="/Assets/icon-transparent.png"
                        RenderOptions.BitmapInterpolationMode="HighQuality" />
             </Border>
 
@@ -49,7 +50,8 @@
                 <StackPanel Orientation="Horizontal"
                             Spacing="8">
                     <Panel VerticalAlignment="Center">
-                        <ComboBox ItemsSource="{Binding Controllers}"
+                        <ComboBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Controller.Title}"
+                                  ItemsSource="{Binding Controllers}"
                                   SelectedItem="{Binding SelectedItem}"
                                   IsVisible="{Binding HasControllers}"
                                   HorizontalAlignment="Stretch"
@@ -80,7 +82,8 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </Border>
                     </Panel>
-                    <Button Command="{Binding ToggleScanningCommand}"
+                    <Button AutomationProperties.Name="{Binding ScanButtonToolTip}"
+                            Command="{Binding ToggleScanningCommand}"
                             ToolTip.Tip="{Binding ScanButtonToolTip}"
                             WindowDecorationProperties.ElementRole="User">
                         <Panel>
@@ -92,7 +95,8 @@
                                            IsVisible="{Binding IsScanning}" />
                         </Panel>
                     </Button>
-                    <Button Command="{Binding DisconnectControllerCommand}"
+                    <Button AutomationProperties.Name="{DynamicResource MainWindow.DisconnectController}"
+                            Command="{Binding DisconnectControllerCommand}"
                             IsVisible="{Binding CanDisconnectController}"
                             ToolTip.Tip="{DynamicResource MainWindow.DisconnectController}"
                             WindowDecorationProperties.ElementRole="User">

@@ -4,6 +4,7 @@ using DualSenseClient.Controllers.DualSense.Enum;
 using DualSenseClient.Controllers.DualSense.Events;
 using DualSenseClient.Controllers.DualSense.Input;
 using DualSenseClient.Hid;
+using DualSenseClient.Logging;
 using DualSenseClient.Tests.Controllers.DualSense.Input;
 
 namespace DualSenseClient.Tests.Controllers.DualSense;
@@ -350,6 +351,106 @@ public class DualSenseDeviceEventTests
         FeedReport(device, buf);
 
         Assert.That(count, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void InputReportReceived_FirstSubscriberThrows_SecondStillReceives()
+    {
+        using DualSenseDevice device = new DualSenseDevice(new StubHidDevice(), new StubHidDeviceInfo());
+        int count = 0;
+        device.InputReportReceived += (_, _) => throw new InvalidOperationException("subscriber failure");
+        device.InputReportReceived += (sender, _) =>
+        {
+            Assert.That(sender, Is.SameAs(device));
+            count++;
+        };
+
+        FeedReport(device, CloneUsbReport());
+
+        Assert.That(count, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ButtonPressed_SubscriberThrows_HeldButtonRaisesOnceAndReleaseFollows()
+    {
+        using DualSenseDevice device = new DualSenseDevice(new StubHidDevice(), new StubHidDeviceInfo());
+        int pressed = 0;
+        int released = 0;
+        device.ButtonPressed += (_, _) =>
+        {
+            pressed++;
+            throw new InvalidOperationException("subscriber failure");
+        };
+        device.ButtonReleased += (_, _) => released++;
+
+        byte[] buf = CloneUsbReport();
+        buf[8] = 0xD2; // Cross released
+        FeedReport(device, buf);
+        buf[8] = 0xF2; // Cross pressed and held
+        FeedReport(device, buf);
+        FeedReport(device, buf);
+        FeedReport(device, buf);
+        Assert.That(device.InputReport!.Value.Input.Cross, Is.True);
+        buf[8] = 0xD2;
+        FeedReport(device, buf);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(pressed, Is.EqualTo(1));
+            Assert.That(released, Is.EqualTo(1));
+            Assert.That(device.InputReport!.Value.Input.Cross, Is.False);
+        });
+    }
+
+    [Test]
+    public void SubscriberFailures_AreLoggedOncePerEventAndIntervalWithSuppressedCount()
+    {
+        CapturingLogSink sink = new CapturingLogSink();
+        ILogSink originalSink = DualSenseClientLogger.Sink;
+        DualSenseClientLogger.Sink = sink;
+        try
+        {
+            using DualSenseDevice device = new DualSenseDevice(new StubHidDevice(), new StubHidDeviceInfo());
+            device.InputReportReceived += (_, _) => throw new InvalidOperationException("report failure");
+            device.ButtonReleased += (_, _) => throw new InvalidOperationException("release failure");
+
+            byte[] buf = CloneUsbReport();
+            FeedReport(device, buf);
+            buf[8] = 0xD2; // Cross released
+            FeedReport(device, buf);
+            FeedReport(device, buf);
+
+            Assert.That(sink.SubscriberErrors.Select(e => e.Exception!.Message),
+                Is.EqualTo(new[]
+                {
+                    "report failure", "release failure"
+                }));
+            Assert.That(sink.SubscriberErrors[0].Message, Does.Contain("InputReportReceived"));
+
+            // The limiter runs on the system tick count, so the interval has to really elapse.
+            Thread.Sleep(5200);
+            FeedReport(device, buf);
+
+            Assert.That(sink.SubscriberErrors, Has.Count.EqualTo(3));
+            Assert.That(sink.SubscriberErrors[2].Message, Does.Contain("2 similar failure(s) suppressed"));
+        }
+        finally
+        {
+            DualSenseClientLogger.Sink = originalSink;
+        }
+    }
+
+    private sealed class CapturingLogSink : ILogSink
+    {
+        public List<LogEntry> SubscriberErrors { get; } = new List<LogEntry>();
+
+        public void Write(in LogEntry entry)
+        {
+            if (entry.Level == LogLevel.Error && entry.Message.Contains("subscriber", StringComparison.Ordinal))
+            {
+                SubscriberErrors.Add(entry);
+            }
+        }
     }
 
     private static void SubscribeAll(DualSenseDevice device, Action<EventArgs> handler)

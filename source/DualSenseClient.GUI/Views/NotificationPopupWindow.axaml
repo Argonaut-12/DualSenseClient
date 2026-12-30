@@ -12,6 +12,7 @@
         WindowDecorations="None"
         ShowInTaskbar="False"
         Topmost="True"
+        ShowActivated="False"
         CanResize="False"
         WindowStartupLocation="Manual"
         Background="Transparent"
@@ -32,7 +33,8 @@
                         Height="48"
                         Padding="6"
                         VerticalAlignment="Center">
-                    <Image Source="/Assets/icon-transparent.png" />
+                    <Image AutomationProperties.AccessibilityView="Raw"
+                           Source="/Assets/icon-transparent.png" />
                 </Border>
                 <StackPanel Grid.Column="1"
                             Spacing="4"
@@ -48,7 +50,8 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <Button HorizontalAlignment="Right"
+        <Button AutomationProperties.Name="{DynamicResource MessageBox.Close}"
+                HorizontalAlignment="Right"
                 VerticalAlignment="Top"
                 Margin="2"
                 Padding="8,2"

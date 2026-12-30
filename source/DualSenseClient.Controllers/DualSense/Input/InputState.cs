@@ -31,6 +31,19 @@ public readonly struct InputState : IEquatable<InputState>
         _tail = (ushort)(buffer[offset + 8] | (buffer[offset + 9] << 8));
     }
 
+    private InputState(ulong head, ushort tail)
+    {
+        _head = head;
+        _tail = tail;
+    }
+
+    /// <summary>
+    /// Copies the state with other stick positions.
+    /// </summary>
+    internal InputState WithSticks(byte leftX, byte leftY, byte rightX, byte rightY) =>
+        new InputState((_head & 0xFFFFFFFF00000000UL)
+                       | leftX | ((ulong)leftY << 8) | ((ulong)rightX << 16) | ((ulong)rightY << 24), _tail);
+
     // Bytes 0-3: Analog sticks
     /// <summary>
     /// Left stick horizontal position (0-255, center is 128).

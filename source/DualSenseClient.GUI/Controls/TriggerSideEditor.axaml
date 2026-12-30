@@ -1,0 +1,198 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DualSenseClient.GUI.ViewModels"
+             xmlns:controls="clr-namespace:DualSenseClient.GUI.Controls"
+             x:Class="DualSenseClient.GUI.Controls.TriggerSideEditor"
+             x:DataType="vm:TriggerSideViewModel"
+             AutomationProperties.Name="{Binding Title}">
+    <StackPanel Spacing="8">
+        <TextBlock Text="{Binding Title}"
+                   FontWeight="SemiBold" />
+        <TextBlock Text="{DynamicResource CustomizationPage.ProfileTriggers.Preset}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <ComboBox ItemsSource="{Binding PresetOptions}"
+                  SelectedIndex="{Binding PresetIndex}"
+                  HorizontalAlignment="Stretch">
+            <AutomationProperties.Name>
+                <MultiBinding StringFormat="{}{0}, {1}">
+                    <Binding Path="Title" />
+                    <DynamicResource ResourceKey="CustomizationPage.ProfileTriggers.Preset" />
+                </MultiBinding>
+            </AutomationProperties.Name>
+        </ComboBox>
+        <TextBlock Text="{DynamicResource CustomizationPage.ProfileTriggers.Mode}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <ComboBox ItemsSource="{Binding ModeOptions}"
+                  SelectedIndex="{Binding ModeIndex}"
+                  HorizontalAlignment="Stretch">
+            <AutomationProperties.Name>
+                <MultiBinding StringFormat="{}{0}, {1}">
+                    <Binding Path="Title" />
+                    <DynamicResource ResourceKey="CustomizationPage.ProfileTriggers.Mode" />
+                </MultiBinding>
+            </AutomationProperties.Name>
+        </ComboBox>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding StartVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.Start}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="{Binding StartMinimum}"
+                                  Maximum="{Binding StartMaximum}"
+                                  Value="{Binding Start, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Start" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding EndVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.End}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="{Binding EndMinimum}"
+                                  Maximum="{Binding EndMaximum}"
+                                  Value="{Binding End, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.End" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding ForceVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.Force}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="0"
+                                  Maximum="{Binding ForceMaximum}"
+                                  Value="{Binding Force, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Force" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding FrequencyVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.Frequency}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="0"
+                                  Maximum="255"
+                                  Value="{Binding Frequency, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Frequency" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding SnapForceVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.SnapForce}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="0"
+                                  Maximum="8"
+                                  Value="{Binding SnapForce, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.SnapForce" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding FootVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.FirstFoot}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="0"
+                                  Maximum="6"
+                                  Value="{Binding FirstFoot, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.FirstFoot" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding FootVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.SecondFoot}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="{Binding SecondFootMinimum}"
+                                  Maximum="7"
+                                  Value="{Binding SecondFoot, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.SecondFoot" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding MachineVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.AmplitudeB}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="0"
+                                  Maximum="7"
+                                  Value="{Binding AmplitudeB, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.AmplitudeB" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding MachineVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.Period}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="0"
+                                  Maximum="255"
+                                  Value="{Binding Period, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Period" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+        <StackPanel Spacing="2"
+                    IsVisible="{Binding EndStrengthVisible}">
+            <TextBlock Text="{DynamicResource CustomizationPage.OutputTest.Triggers.EndStrength}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput Minimum="0"
+                                  Maximum="8"
+                                  Value="{Binding EndStrength, Mode=TwoWay}">
+                <AutomationProperties.Name>
+                    <MultiBinding StringFormat="{}{0}, {1}">
+                        <Binding Path="Title" />
+                        <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.EndStrength" />
+                    </MultiBinding>
+                </AutomationProperties.Name>
+            </controls:SliderInput>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

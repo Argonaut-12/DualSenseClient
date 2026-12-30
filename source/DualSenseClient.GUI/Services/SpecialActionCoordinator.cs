@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using DualSenseClient.Controllers.DualSense.Audio;
 using DualSenseClient.Controllers;
 using DualSenseClient.Controllers.Devices;
 using DualSenseClient.Controllers.Profiles;
@@ -31,7 +32,7 @@ public sealed class SpecialActionCoordinator : IDisposable
     private readonly SpecialActionService _service;
 
     /// <summary>
-    /// Resolves the profile bound to a controller, used to revert while-held light actions.
+    /// Resolves the profile a controller is using, used to revert while-held light actions.
     /// </summary>
     private readonly ControllerInfoService _controllerService;
 
@@ -87,8 +88,10 @@ public sealed class SpecialActionCoordinator : IDisposable
     /// <param name="audioEngine">The shared audio engine used to decode sound files.</param>
     /// <param name="engines">The per-controller engine registry, also used by the emulation output path.</param>
     /// <param name="popups">Shows battery notifications raised by special actions.</param>
+    /// <param name="patterns">Provides the haptic patterns.</param>
     public SpecialActionCoordinator(IControllerTracker tracker, SpecialActionService service, ControllerInfoService controllerService,
-        IProfileActivation profileActivation, AudioEngine audioEngine, SpecialActionEngineRegistry engines, INotificationPopupService popups)
+        IProfileActivation profileActivation, AudioEngine audioEngine, SpecialActionEngineRegistry engines, INotificationPopupService popups,
+        HapticPatternService patterns)
     {
         _tracker = tracker;
         _service = service;
@@ -102,6 +105,8 @@ public sealed class SpecialActionCoordinator : IDisposable
 
         _engines.ProfileProvider = ResolveProfile;
         _engines.SoundPlayerFactory = device => new DualSenseSpecialActionSoundPlayer(device, _audioEngine);
+        _engines.PatternPlayerFactory = device => new HapticPatternPlayer(device, new DualSenseAudioEndpointFinder(_audioEngine), _audioEngine);
+        _engines.PatternProvider = patterns.Find;
         _engines.UpdateActions(_service.Settings.Actions);
         ReconcileControllers();
     }
@@ -203,7 +208,7 @@ public sealed class SpecialActionCoordinator : IDisposable
     }
 
     /// <summary>
-    /// Resolves the profile bound to a controller (or the default profile when unbound),
+    /// Resolves the profile a controller is using (temporary, bound or default),
     /// which the engine re-applies to revert while-held light actions. Runs on the
     /// controller's read-loop thread or the engine's timer thread.
     /// </summary>

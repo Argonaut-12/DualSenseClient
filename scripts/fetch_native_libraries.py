@@ -9,6 +9,7 @@ native/version.txt. Linux uses the system libhidapi-hidraw library
 """
 
 import argparse
+import hashlib
 import logging
 import shutil
 import tempfile
@@ -19,7 +20,9 @@ from pathlib import Path
 PLATFORMS = ("win-x64", "linux-x64")
 
 HIDAPI_REPO = "libusb/hidapi"
+# SHA-256 of HIDAPI_WIN_ASSET for this tag: update both together.
 HIDAPI_TAG = "hidapi-0.16.0"
+HIDAPI_WIN_SHA256 = "ba51f9953914bb5071e8ca7b264271564f186d12f6e6c530f08c61f62e7fab3e"
 HIDAPI_DESTINATION = Path("source") / "DualSenseClient.Hid" / "native"
 HIDAPI_WIN_ASSET = "hidapi-win.zip"
 HIDAPI_WIN_MEMBER = "x64/hidapi.dll"
@@ -108,6 +111,12 @@ def fetch_hidapi_library(
     with tempfile.TemporaryDirectory() as temp_dir:
         archive_path = Path(temp_dir) / HIDAPI_WIN_ASSET
         urllib.request.urlretrieve(url, archive_path)
+
+        actual = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+        if actual != HIDAPI_WIN_SHA256:
+            raise ValueError(
+                f"SHA-256 mismatch for {HIDAPI_WIN_ASSET}: expected {HIDAPI_WIN_SHA256}, got {actual}"
+            )
 
         logging.info("Extracting %s", archive_path.name)
         with zipfile.ZipFile(archive_path) as archive:

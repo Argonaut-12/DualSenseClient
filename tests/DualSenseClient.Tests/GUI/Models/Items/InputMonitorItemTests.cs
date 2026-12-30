@@ -11,6 +11,21 @@ namespace DualSenseClient.Tests.GUI.Models.Items;
 public class InputMonitorItemTests
 {
     [Test]
+    public void SideSetToOff_IsLeftToTheGame_AndTurningTheLastOneOffReleases()
+    {
+        CapturingHidDevice hid = new CapturingHidDevice();
+        using DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(ConnectionType.Usb));
+        using InputMonitorItem item = new InputMonitorItem(new ControllerItem(device, "Test"));
+        device.SetTriggerEffects(TriggerEffectBuilder.Feedback(5, 3), TriggerEffectBuilder.Feedback(5, 3));
+
+        item.LeftTriggerModeIndex = 1;
+        Assert.That(hid.Writes[^1][1 + 10], Is.EqualTo((byte)TriggerEffectType.Feedback), "R2 stays with the game");
+
+        item.LeftTriggerModeIndex = 0;
+        Assert.That(hid.Writes[^1][1 + 21], Is.EqualTo((byte)TriggerEffectType.Feedback), "L2 returns to the game");
+    }
+
+    [Test]
     public void ResetTestOutputs_WhenNoTestIsActive_DoesNotWriteToController()
     {
         CapturingHidDevice hid = new CapturingHidDevice();

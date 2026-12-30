@@ -178,6 +178,203 @@ public class JsonFileStoreTests
         Assert.That(store2.Item.Value, Is.EqualTo(42));
     }
 
+    private const string Truncated = """{"ui":{"language":"ja""";
+
+    private string DataPath
+    {
+        get
+        {
+            return Path.Combine(_tempDir, "data.json");
+        }
+    }
+
+    private static string LanguageJson(string language) => "{\"ui\":{\"language\":\"" + language + "\"}}";
+
+    private static JsonFileStore<SettingsModel> LoadStore(string path)
+    {
+        JsonFileStore<SettingsModel> store = new JsonFileStore<SettingsModel>(path)
+        {
+            BackupBeforeSave = true
+        };
+        store.Load();
+        return store;
+    }
+
+    [TestCase(Truncated)]
+    [TestCase("")]
+    [TestCase("null")]
+    [TestCase("[]")]
+    [TestCase("""{"ui":{},"ui":{}}""")]
+    public void Load_DamagedFileWithGoodBackup_RestoresHealsAndKeepsCorruptCopy(string damaged)
+    {
+        File.WriteAllText(DataPath, damaged);
+        File.WriteAllText(DataPath + ".backup", LanguageJson("fr"));
+
+        JsonFileStore<SettingsModel> store = LoadStore(DataPath);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(store.Item.Ui.Language, Is.EqualTo("fr"));
+            Assert.That(LoadStore(DataPath).Item.Ui.Language, Is.EqualTo("fr"), "main file must be healed");
+            Assert.That(File.ReadAllText(DataPath + ".corrupt"), Is.EqualTo(damaged));
+        });
+    }
+
+    [Test]
+    public void Save_AfterRecovery_KeepsUserDataInMainAndBackup()
+    {
+        File.WriteAllText(DataPath, Truncated);
+        File.WriteAllText(DataPath + ".backup", LanguageJson("fr"));
+        JsonFileStore<SettingsModel> store = LoadStore(DataPath);
+
+        store.Save();
+        store.Save();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllText(DataPath), Does.Contain("\"fr\""));
+            Assert.That(File.ReadAllText(DataPath + ".backup"), Does.Contain("\"fr\""));
+        });
+    }
+
+    [Test]
+    public void Load_MainAndBackupDamaged_UsesDefaultsAndLeavesBothFiles()
+    {
+        File.WriteAllText(DataPath, Truncated);
+        File.WriteAllText(DataPath + ".backup", "broken backup");
+
+        JsonFileStore<SettingsModel> store = LoadStore(DataPath);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(store.Item.Ui.Language, Is.EqualTo("en"));
+            Assert.That(File.ReadAllText(DataPath), Is.EqualTo(Truncated));
+            Assert.That(File.ReadAllText(DataPath + ".backup"), Is.EqualTo("broken backup"));
+        });
+
+        store.Save();
+
+        Assert.That(File.ReadAllText(DataPath + ".backup"), Is.EqualTo("broken backup"));
+    }
+
+    [Test]
+    public void Load_ValidFile_IgnoresDifferingBackup()
+    {
+        File.WriteAllText(DataPath, LanguageJson("de"));
+        File.WriteAllText(DataPath + ".backup", LanguageJson("fr"));
+
+        Assert.That(LoadStore(DataPath).Item.Ui.Language, Is.EqualTo("de"));
+    }
+
+    [Test]
+    public void Load_PartiallyValidFile_DoesNotRecover()
+    {
+        string json = """{"debug":{"log_level":"bogus"},"ui":{"language":"de"}}""";
+        File.WriteAllText(DataPath, json);
+        File.WriteAllText(DataPath + ".backup", LanguageJson("fr"));
+
+        JsonFileStore<SettingsModel> store = LoadStore(DataPath);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(store.Item.Ui.Language, Is.EqualTo("de"));
+            Assert.That(File.ReadAllText(DataPath), Is.EqualTo(json));
+            Assert.That(File.Exists(DataPath + ".corrupt"), Is.False);
+        });
+    }
+
+    [Test]
+    public void Load_MissingFileWithBackup_UsesDefaults()
+    {
+        File.WriteAllText(DataPath + ".backup", LanguageJson("fr"));
+
+        Assert.That(LoadStore(DataPath).Item.Ui.Language, Is.EqualTo("en"));
+    }
+
+    [Test]
+    public void Save_LeavesNoTempFileAndWritesNoBom()
+    {
+        JsonFileStore<SettingsModel> store = LoadStore(DataPath);
+        store.Save();
+        store.Save();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.Exists(DataPath + ".tmp"), Is.False);
+            Assert.That(File.ReadAllBytes(DataPath)[0], Is.EqualTo((byte)'{'));
+        });
+    }
+
+    [Test]
+    [Platform("Win", Reason = "FileShare.None only blocks replacement on Windows")]
+    public void Save_Failing_KeepsOldContentAndNoTempFile()
+    {
+        File.WriteAllText(DataPath, LanguageJson("de"));
+        JsonFileStore<SettingsModel> store = new JsonFileStore<SettingsModel>(DataPath);
+        store.Item.Ui.Language = "fr";
+
+        using (new FileStream(DataPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            store.Save();
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllText(DataPath), Is.EqualTo(LanguageJson("de")));
+            Assert.That(File.Exists(DataPath + ".tmp"), Is.False);
+        });
+    }
+
+    [TestCase(true, "fr")]
+    [TestCase(false, "en")]
+    [Platform("Win", Reason = "FileShare.None only blocks reads on Windows")]
+    public void Save_AfterLoadingLockedFile_PreservesItFirst(bool hasBackup, string loaded)
+    {
+        File.WriteAllText(DataPath, LanguageJson("de"));
+        if (hasBackup)
+        {
+            File.WriteAllText(DataPath + ".backup", LanguageJson("fr"));
+        }
+
+        JsonFileStore<SettingsModel> store;
+        using (new FileStream(DataPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            store = LoadStore(DataPath);
+        }
+
+        Assert.That(store.Item.Ui.Language, Is.EqualTo(loaded));
+
+        store.Save();
+        store.Save();
+
+        Assert.That(File.ReadAllText(DataPath + ".corrupt"), Is.EqualTo(LanguageJson("de")));
+    }
+
+    [Test]
+    [Platform("Win", Reason = "FileShare.None only blocks reads on Windows")]
+    public void Save_WhileUnpreservedFileStaysLocked_DoesNotOverwriteIt()
+    {
+        File.WriteAllText(DataPath, LanguageJson("de"));
+        JsonFileStore<SettingsModel> store;
+
+        // Delete sharing lets a replace succeed, so only the preserve guard protects the file.
+        using (new FileStream(DataPath, FileMode.Open, FileAccess.Read, FileShare.Delete))
+        {
+            store = LoadStore(DataPath);
+            store.Save();
+        }
+
+        Assert.That(File.ReadAllText(DataPath), Is.EqualTo(LanguageJson("de")));
+
+        store.Save();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllText(DataPath), Does.Contain("\"en\""));
+            Assert.That(File.ReadAllText(DataPath + ".corrupt"), Is.EqualTo(LanguageJson("de")));
+        });
+    }
+
     private class TestModel
     {
         public string Name { get; set; } = "";

@@ -35,6 +35,12 @@ public class JsonFileStore<T> where T : class, new()
     private volatile bool _isLoading;
 
     /// <summary>
+    /// Set when recovery could not preserve the main file, which must then be copied
+    /// to <see cref="CorruptPath"/> before any save overwrites it.
+    /// </summary>
+    private bool _mustPreserveBeforeSave;
+
+    /// <summary>
     /// Whether a <see cref="Load"/> is currently in progress.
     /// </summary>
     public bool IsLoading
@@ -54,6 +60,11 @@ public class JsonFileStore<T> where T : class, new()
     /// The file path used for backups. Defaults to <c>{FilePath}.backup</c>.
     /// </summary>
     public string BackupPath { get; }
+
+    /// <summary>
+    /// The file path a damaged file is copied to before recovery. Defaults to <c>{FilePath}.corrupt</c>.
+    /// </summary>
+    public string CorruptPath { get; }
 
     /// <summary>
     /// The current in-memory item.
@@ -84,6 +95,7 @@ public class JsonFileStore<T> where T : class, new()
     {
         FilePath = filePath;
         BackupPath = filePath + ".backup";
+        CorruptPath = filePath + ".corrupt";
         _jsonOptions = jsonOptions ?? new JsonSerializerOptions
         {
             WriteIndented = true,
@@ -103,7 +115,9 @@ public class JsonFileStore<T> where T : class, new()
 
     /// <summary>
     /// Loads the item from disk using lenient deserialization.
-    /// If the file does not exist or is invalid, <see cref="Item"/> is reset to defaults.
+    /// If the file does not exist, <see cref="Item"/> is reset to defaults. If it is unreadable or
+    /// damaged, <see cref="Item"/> is restored from <see cref="BackupPath"/> when that is usable,
+    /// and reset to defaults otherwise.
     /// When <see cref="WriteDefaultsWhenMissing"/> is <c>true</c> and the file does not exist,
     /// defaults are written to disk.
     /// </summary>
@@ -114,6 +128,8 @@ public class JsonFileStore<T> where T : class, new()
         {
             lock (_lock)
             {
+                _mustPreserveBeforeSave = false;
+
                 try
                 {
                     if (!File.Exists(FilePath))
@@ -128,8 +144,23 @@ public class JsonFileStore<T> where T : class, new()
                         return;
                     }
 
-                    string json = File.ReadAllText(FilePath);
-                    Item = LenientJsonDeserializer.Deserialize<T>(json, _jsonOptions);
+                    string? json = null;
+                    try
+                    {
+                        json = File.ReadAllText(FilePath);
+                    }
+                    catch (Exception ex)
+                    {
+                        _log.Error($"Failed to read '{FilePath}'", ex);
+                    }
+
+                    if (json != null && LenientJsonDeserializer.TryDeserialize(json, _jsonOptions, out T item))
+                    {
+                        Item = item;
+                        return;
+                    }
+
+                    RecoverUnsafe(json != null);
                 }
                 catch (Exception ex)
                 {
@@ -169,6 +200,17 @@ public class JsonFileStore<T> where T : class, new()
                 return;
             }
 
+            if (_mustPreserveBeforeSave)
+            {
+                if (File.Exists(FilePath) && !TryPreserveMainFile())
+                {
+                    _log.Error($"Not saving to '{FilePath}': its current content could not be preserved");
+                    return;
+                }
+
+                _mustPreserveBeforeSave = false;
+            }
+
             if (BackupBeforeSave)
             {
                 CreateBackup();
@@ -183,16 +225,108 @@ public class JsonFileStore<T> where T : class, new()
     /// </summary>
     public async Task SaveAsync() => await Task.Run(Save);
 
-    private void SaveUnsafe()
+    /// <summary>
+    /// Restores <see cref="Item"/> from the backup after the main file turned out to be unreadable
+    /// or damaged. The main file is only rewritten once its damaged content has been preserved.
+    /// </summary>
+    /// <param name="contentRead">Whether the main file could be read.</param>
+    private void RecoverUnsafe(bool contentRead)
+    {
+        bool preserved = false;
+        if (contentRead)
+        {
+            _log.Error($"'{FilePath}' is damaged");
+            preserved = TryPreserveMainFile();
+        }
+
+        _mustPreserveBeforeSave = !preserved;
+
+        if (TryReadUsable(BackupPath, out T restored))
+        {
+            Item = restored;
+            _log.Warning($"Restored '{FilePath}' from backup '{BackupPath}'");
+
+            if (preserved)
+            {
+                SaveUnsafe();
+            }
+
+            return;
+        }
+
+        Item = new T();
+        _log.Error($"No usable backup for '{FilePath}'; continuing with defaults");
+    }
+
+    /// <summary>
+    /// Copies the main file to <see cref="CorruptPath"/>.
+    /// </summary>
+    /// <returns><c>true</c> when the copy was written.</returns>
+    private bool TryPreserveMainFile()
     {
         try
         {
-            string json = JsonSerializer.Serialize(Item, _jsonOptions);
-            File.WriteAllText(FilePath, json);
+            File.Copy(FilePath, CorruptPath, true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _log.Warning($"Failed to preserve '{FilePath}' at '{CorruptPath}'", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Reads a file and reports whether it exists, is readable and holds a usable document.
+    /// </summary>
+    /// <param name="path">The file to read.</param>
+    /// <param name="item">The deserialized item, or defaults on failure.</param>
+    private bool TryReadUsable(string path, out T item)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                return LenientJsonDeserializer.TryDeserialize(File.ReadAllText(path), _jsonOptions, out item);
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Warning($"Failed to read '{path}'", ex);
+        }
+
+        item = new T();
+        return false;
+    }
+
+    private void SaveUnsafe()
+    {
+        string tempPath = FilePath + ".tmp";
+        try
+        {
+            byte[] json = JsonSerializer.SerializeToUtf8Bytes(Item, _jsonOptions);
+
+            // Write beside the target and swap, so a crash never leaves a truncated file behind.
+            using (FileStream stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(json);
+                stream.Flush(true);
+            }
+
+            File.Move(tempPath, FilePath, true);
         }
         catch (Exception ex)
         {
             _log.Error($"Failed to save to '{FilePath}'; changes were not persisted", ex);
+
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch (Exception deleteException)
+            {
+                _log.Debug($"Failed to delete '{tempPath}': {deleteException.Message}");
+            }
         }
     }
 
@@ -200,10 +334,19 @@ public class JsonFileStore<T> where T : class, new()
     {
         try
         {
-            if (File.Exists(FilePath))
+            if (!File.Exists(FilePath))
             {
-                File.Copy(FilePath, BackupPath, true);
+                return;
             }
+
+            // A damaged file must never replace the last good backup.
+            if (!TryReadUsable(FilePath, out _))
+            {
+                _log.Warning($"'{FilePath}' is unreadable or damaged; keeping the existing backup");
+                return;
+            }
+
+            File.Copy(FilePath, BackupPath, true);
         }
         catch (Exception ex)
         {

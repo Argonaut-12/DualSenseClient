@@ -150,6 +150,12 @@ internal class AppSplashScreen : IFAApplicationSplashScreen
             // controllers, e.g. via the HidHide driver whitelist on Windows.
             App.Services.GetRequiredService<IControllerHidingService>().EnsureSelfVisible();
 
+            // Hide again what was shown on the last exit, before any controller is scanned.
+            if (OperatingSystem.IsWindows())
+            {
+                App.Services.GetRequiredService<HiddenControllerService>().HideRemembered();
+            }
+
             // Pre-decode the default controller illustration assets so their decode
             // cost doesn't land on the UI thread when the first page renders them.
             ControllerIllustrationService illustrations = App.Services.GetRequiredService<ControllerIllustrationService>();
@@ -162,8 +168,11 @@ internal class AppSplashScreen : IFAApplicationSplashScreen
         _splashScreen.UpdateStatusMessage(LocalizationService.GetText("SplashScreen.ScanningControllers"));
         await mainViewModel.InitializeScanningAsync(token);
 
-        _splashScreen.UpdateStatusMessage(LocalizationService.GetText("SplashScreen.CheckingUpdates"));
-        await CheckForUpdatesDailyAsync();
+        if (UpdateChecker.IsAvailable)
+        {
+            _splashScreen.UpdateStatusMessage(LocalizationService.GetText("SplashScreen.CheckingUpdates"));
+            await CheckForUpdatesDailyAsync();
+        }
 
         await uiPreload;
 

@@ -1,5 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using DualSenseClient.GUI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using DualSenseClient.GUI.ViewModels.Pages;
 
@@ -46,5 +48,34 @@ public partial class SettingsPage : UserControl
     {
         base.OnLoaded(e);
         _viewModel.RefreshSettings();
+    }
+
+    /// <summary>
+    /// Asks where to save the diagnostics, then exports them.
+    /// </summary>
+    private async void OnExportDiagnosticsClick(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is not { } top)
+        {
+            return;
+        }
+
+        IStorageFile? file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = LocalizationService.GetText("SettingsPage.Debug.Export.Title"),
+            SuggestedFileName = SettingsPageViewModel.DiagnosticsFileName,
+            DefaultExtension = "zip",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("ZIP")
+                {
+                    Patterns = ["*.zip"]
+                }
+            ]
+        });
+        if (file?.TryGetLocalPath() is { } path)
+        {
+            await _viewModel.ExportDiagnosticsAsync(path);
+        }
     }
 }

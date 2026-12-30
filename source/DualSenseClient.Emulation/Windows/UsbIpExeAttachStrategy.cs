@@ -9,8 +9,8 @@ namespace DualSenseClient.Emulation.Windows;
 /// <see cref="IUsbIpAttachStrategy"/> that drives the usbip-win2 vendor CLI: locates
 /// <c>usbip.exe</c>, runs <c>usbip.exe --tcp-port &lt;port&gt; attach -r &lt;host&gt; -b &lt;busId&gt;</c>
 /// and remembers the vhci port the tool reports, so <c>usbip.exe detach -p &lt;port&gt;</c> can
-/// release the device again. When no explicit search directories are given, the PATH entries and
-/// the default usbip-win2 install locations are searched. Every failure (tool missing, non-zero
+/// release the device again. When no explicit search directories are given, the Program Files
+/// install locations are searched first, then the PATH entries, then the per-user install location. Every failure (tool missing, non-zero
 /// exit, timeout, ...) is returned as <see langword="false"/> plus an actionable error that carries
 /// the install guidance; the strategy never throws for operational failures.
 /// </summary>
@@ -31,9 +31,6 @@ public sealed class UsbIpExeAttachStrategy : IUsbIpAttachStrategy
         @"port\s*(\d+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    /// <summary>Directories searched after the PATH entries when the constructor got no explicit search directories.</summary>
-    private static readonly string[] DefaultSearchDirectories = BuildDefaultSearchDirectories();
-
     private readonly IProcessRunner _runner;
 
     private readonly IEmulationLogger? _logger;
@@ -50,8 +47,8 @@ public sealed class UsbIpExeAttachStrategy : IUsbIpAttachStrategy
     /// <param name="runner">Process seam used to run usbip.exe.</param>
     /// <param name="logger">Logging seam; <see langword="null"/> disables logging.</param>
     /// <param name="searchDirectories">
-    /// Directories searched for usbip.exe in order; <see langword="null"/> searches the PATH entries
-    /// and the default usbip-win2 install locations instead. An explicit list is used verbatim, which
+    /// Directories searched for usbip.exe in order; <see langword="null"/> searches the default
+    /// usbip-win2 install locations and the PATH entries instead. An explicit list is used verbatim, which
     /// lets callers and tests pin the discovery set.
     /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="runner"/> is <see langword="null"/>.</exception>
@@ -209,38 +206,37 @@ public sealed class UsbIpExeAttachStrategy : IUsbIpAttachStrategy
         return false;
     }
 
-    private static string[] BuildDefaultSearchDirectories()
+    /// <summary>
+    /// The default search order. Program Files comes first because only an administrator can
+    /// write there, so a <c>usbip.exe</c> planted on the PATH cannot shadow an installed one.
+    /// </summary>
+    /// <param name="environment">Reads an environment variable.</param>
+    internal static List<string> BuildSearchDirectories(Func<string, string?> environment)
     {
         List<string> directories = new List<string>();
-        AddEnvironmentDirectory(directories, "ProgramFiles", "usbip-win2");
-        AddEnvironmentDirectory(directories, "ProgramFiles(x86)", "usbip-win2");
-        AddEnvironmentDirectory(directories, "LOCALAPPDATA", Path.Combine("Programs", "usbip-win2"));
+        AddEnvironmentDirectory(directories, environment, "ProgramFiles", "usbip-win2");
+        AddEnvironmentDirectory(directories, environment, "ProgramFiles(x86)", "usbip-win2");
         // Observed install location of the vendor installer on a real machine (usbip-win2 0.9.8.x
         // installs to "C:\Program Files\USBip" and does not add itself to the PATH).
-        AddEnvironmentDirectory(directories, "ProgramFiles", "USBip");
-        return directories.ToArray();
+        AddEnvironmentDirectory(directories, environment, "ProgramFiles", "USBip");
+
+        foreach (string entry in (environment("PATH") ?? string.Empty).Split(';',
+                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            directories.Add(entry.Trim('"'));
+        }
+
+        AddEnvironmentDirectory(directories, environment, "LOCALAPPDATA", Path.Combine("Programs", "usbip-win2"));
+        return directories;
     }
 
-    private static void AddEnvironmentDirectory(List<string> directories, string variableName, string relativePath)
+    private static void AddEnvironmentDirectory(List<string> directories, Func<string, string?> environment, string variableName,
+        string relativePath)
     {
-        string? root = Environment.GetEnvironmentVariable(variableName);
+        string? root = environment(variableName);
         if (!string.IsNullOrWhiteSpace(root))
         {
             directories.Add(Path.Combine(root, relativePath));
-        }
-    }
-
-    private static IEnumerable<string> GetPathVariableDirectories()
-    {
-        string? pathVariable = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrEmpty(pathVariable))
-        {
-            yield break;
-        }
-
-        foreach (string entry in pathVariable.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            yield return entry.Trim('"');
         }
     }
 
@@ -299,18 +295,8 @@ public sealed class UsbIpExeAttachStrategy : IUsbIpAttachStrategy
         return output.Length == 0 ? "no output" : output;
     }
 
-    private IReadOnlyList<string> ResolveSearchDirectories()
-    {
-        if (_searchDirectories != null)
-        {
-            return _searchDirectories;
-        }
-
-        List<string> directories = new List<string>();
-        directories.AddRange(GetPathVariableDirectories());
-        directories.AddRange(DefaultSearchDirectories);
-        return directories;
-    }
+    private IReadOnlyList<string> ResolveSearchDirectories() =>
+        _searchDirectories ?? BuildSearchDirectories(Environment.GetEnvironmentVariable);
 
     private void LogWarning(string message) => Log(EmulationLogLevel.Warning, message);
 

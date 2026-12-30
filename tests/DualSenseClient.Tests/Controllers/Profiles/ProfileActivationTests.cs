@@ -128,6 +128,85 @@ public sealed class ProfileActivationTests
         Assert.That(device.CurrentLightbarColor, Is.EqualTo(((byte)70, (byte)80, (byte)90)));
     }
 
+    [Test]
+    public void TemporaryProfile_WinsOverBoundOnActivateAndProfilesChanged()
+    {
+        Profile bound = AddProfile("Night", 40, 50, 60);
+        AddProfile("Game", 1, 2, 3);
+        using DualSenseDevice device = CreateDevice();
+        _tracker.TrackController(device);
+        using ProfileActivation activation = new ProfileActivation(_profiles, _controllers, _tracker);
+        activation.Bind(device, bound);
+
+        activation.SetTemporaryProfile(device, "Game");
+
+        Assert.That(device.CurrentLightbarColor, Is.EqualTo(((byte)40, (byte)50, (byte)60)), "recording must apply nothing");
+        activation.Activate(device);
+        Assert.That(device.CurrentLightbarColor, Is.EqualTo(((byte)1, (byte)2, (byte)3)));
+        device.ApplyProfile(bound);
+        _profiles.Save();
+        Assert.That(device.CurrentLightbarColor, Is.EqualTo(((byte)1, (byte)2, (byte)3)));
+    }
+
+    [Test]
+    public void TemporaryProfile_Cleared_FallsBackToBound()
+    {
+        Profile bound = AddProfile("Night", 40, 50, 60);
+        AddProfile("Game", 1, 2, 3);
+        using DualSenseDevice device = CreateDevice();
+        using ProfileActivation activation = new ProfileActivation(_profiles, _controllers, _tracker);
+        activation.Bind(device, bound);
+        activation.SetTemporaryProfile(device, "Game");
+
+        activation.SetTemporaryProfile(device, null);
+
+        Assert.That(activation.GetActiveProfile(device)?.Name, Is.EqualTo("Night"));
+    }
+
+    [Test]
+    public void Bind_ClearsTemporaryProfile()
+    {
+        Profile bound = AddProfile("Night", 40, 50, 60);
+        AddProfile("Game", 1, 2, 3);
+        using DualSenseDevice device = CreateDevice();
+        using ProfileActivation activation = new ProfileActivation(_profiles, _controllers, _tracker);
+        activation.SetTemporaryProfile(device, "Game");
+
+        activation.Bind(device, bound);
+
+        Assert.That(activation.GetActiveProfile(device)?.Name, Is.EqualTo("Night"));
+    }
+
+    [Test]
+    public void TemporaryProfile_Missing_FallsThroughToBoundThenDefault()
+    {
+        Profile bound = AddProfile("Night", 40, 50, 60);
+        using DualSenseDevice device = CreateDevice();
+        using ProfileActivation activation = new ProfileActivation(_profiles, _controllers, _tracker);
+        activation.Bind(device, bound);
+        activation.SetTemporaryProfile(device, "Gone");
+
+        Assert.That(activation.GetActiveProfile(device)?.Name, Is.EqualTo("Night"));
+
+        _controllers.SetControllerProfile(device.Key, "AlsoGone");
+
+        Assert.That(activation.GetActiveProfile(device)?.Name, Is.EqualTo(ProfileService.DefaultProfileName));
+    }
+
+    [Test]
+    public void RenameProfile_KeepsTemporaryProfile()
+    {
+        AddProfile("Game", 1, 2, 3);
+        using DualSenseDevice device = CreateDevice();
+        _tracker.TrackController(device);
+        using ProfileActivation activation = new ProfileActivation(_profiles, _controllers, _tracker);
+        activation.SetTemporaryProfile(device, "Game");
+
+        activation.RenameProfile("Game", "Shooter");
+
+        Assert.That(activation.GetActiveProfile(device)?.Name, Is.EqualTo("Shooter"));
+    }
+
     private Profile AddProfile(string name, byte red, byte green, byte blue)
     {
         Profile profile = new Profile

@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DualSenseClient.GUI.ViewModels;
 using DualSenseClient.Controllers.DualSense.Enum;
 using DualSenseClient.Controllers.SpecialActions;
 using DualSenseClient.GUI.Services;
@@ -210,6 +211,12 @@ public sealed partial class BatteryLevelItem : ObservableObject
     /// Converts a slider value to the 0-255 channel byte.
     /// </summary>
     private static byte Channel(double value) => (byte)Math.Round(Math.Clamp(value, 0, 255));
+
+    /// <summary>
+    /// What a screen reader announces for this item in a list.
+    /// </summary>
+    /// <returns>The label shown for it.</returns>
+    public override string ToString() => DisplayName;
 }
 
 /// <summary>
@@ -635,6 +642,96 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Source of the pattern picker.
+    /// </summary>
+    private readonly HapticPatternService? _patterns;
+
+    /// <summary>
+    /// Whether the action plays a haptic pattern.
+    /// </summary>
+    [ObservableProperty] private bool _effectHaptics;
+
+    /// <summary>
+    /// Strength of the haptic pattern in percent (0-200).
+    /// </summary>
+    [ObservableProperty] private int _patternStrength = 100;
+
+    /// <summary>
+    /// The patterns the action can play.
+    /// </summary>
+    public ObservableCollection<HapticPatternOption> HapticPatternOptions { get; } = [];
+
+    /// <summary>
+    /// Index of the chosen pattern; -1 when none is chosen or it was deleted.
+    /// </summary>
+    public int SelectedHapticPatternIndex
+    {
+        get
+        {
+            Guid? id = Effect(SpecialActionTypes.PlayHaptics)?.Haptics.Pattern;
+            for (int i = 0; i < HapticPatternOptions.Count; i++)
+            {
+                if (HapticPatternOptions[i].Id == id)
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+        set
+        {
+            // A picker being rebuilt reports -1, which must not clear the choice.
+            SpecialActionEffect? effect = Effect(SpecialActionTypes.PlayHaptics);
+            if (effect is null || value < 0 || value >= HapticPatternOptions.Count
+                || effect.Haptics.Pattern == HapticPatternOptions[value].Id)
+            {
+                return;
+            }
+
+            effect.Haptics.Pattern = HapticPatternOptions[value].Id;
+            OnPropertyChanged();
+            Persist();
+        }
+    }
+
+    /// <summary>
+    /// Whether the action has the haptic pattern effect enabled.
+    /// </summary>
+    public bool IsHapticsAction
+    {
+        get
+        {
+            return Effect(SpecialActionTypes.PlayHaptics)?.Enabled ?? false;
+        }
+    }
+
+    /// <summary>
+    /// Reloads the pattern picker.
+    /// </summary>
+    public void RefreshHapticPatterns()
+    {
+        HapticPatternOptions.Clear();
+        foreach (HapticPattern pattern in _patterns?.GetAll() ?? [])
+        {
+            HapticPatternOptions.Add(new HapticPatternOption(pattern));
+        }
+
+        OnPropertyChanged(nameof(SelectedHapticPatternIndex));
+    }
+
+    partial void OnEffectHapticsChanged(bool value)
+    {
+        if (!_suppressEffectChanges)
+        {
+            SetEffect(SpecialActionTypes.PlayHaptics, value);
+            OnPropertyChanged(nameof(SelectedHapticPatternIndex));
+        }
+    }
+
+    partial void OnPatternStrengthChanged(int value) => Persist();
+
+    /// <summary>
     /// Controller speaker volume (0-255), used by the play-sound effect.
     /// </summary>
     [ObservableProperty] private int _soundVolume = 0x50;
@@ -812,7 +909,7 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
     {
         get
         {
-            return !HasGesture && (IsColorAction || IsPlayerLedsAction || IsBatteryAction || IsSoundAction);
+            return !HasGesture && (IsColorAction || IsPlayerLedsAction || IsBatteryAction || IsSoundAction || IsHapticsAction);
         }
     }
 
@@ -882,8 +979,10 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
     /// Generation 0x04 and above is restricted to Mirrored Only, in which case only the
     /// mirrored player presets are offered and the individual LED toggles are hidden.
     /// </param>
-    public SpecialActionItem(SpecialAction action, SpecialActionService service, string? controllerId, bool hasFullPlayerLedSupport = false)
+    public SpecialActionItem(SpecialAction action, SpecialActionService service, string? controllerId, bool hasFullPlayerLedSupport = false,
+        HapticPatternService? patterns = null)
     {
+        _patterns = patterns;
         Action = action;
         _service = service;
         _controllerId = controllerId;
@@ -921,6 +1020,10 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
         _soundOutputDevice = Effect(SpecialActionTypes.PlaySound)?.Sound.Output ?? SoundOutputDevices.Speaker;
         _hapticFeedback = Effect(SpecialActionTypes.PlaySound)?.Haptics.Feedback ?? false;
         _hapticStrength = Effect(SpecialActionTypes.PlaySound)?.Haptics.Strength ?? 100;
+
+        _effectHaptics = Effect(SpecialActionTypes.PlayHaptics)?.Enabled ?? false;
+        _patternStrength = Effect(SpecialActionTypes.PlayHaptics)?.Haptics.Strength ?? 100;
+        RefreshHapticPatterns();
 
         IReadOnlyList<BatteryLevelColor>? customColors = Effect(SpecialActionTypes.ShowBatteryLevel)?.BatteryColors;
         for (int i = 0; i < BatteryLevelCount; i++)
@@ -1159,10 +1262,16 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
                 return;
             }
 
-            Action.Effects.Add(new SpecialActionEffect
+            SpecialActionEffect added = new SpecialActionEffect
             {
                 Type = type
-            });
+            };
+            if (type == SpecialActionTypes.PlayHaptics)
+            {
+                added.Haptics.Pattern = HapticPatternOptions.FirstOrDefault()?.Id;
+            }
+
+            Action.Effects.Add(added);
         }
         else
         {
@@ -1247,6 +1356,7 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsColorAction));
         OnPropertyChanged(nameof(IsPlayerLedsAction));
         OnPropertyChanged(nameof(IsSoundAction));
+        OnPropertyChanged(nameof(IsHapticsAction));
         OnPropertyChanged(nameof(IsBatteryAction));
         OnPropertyChanged(nameof(IsApplyWhileHeldVisible));
         OnPropertyChanged(nameof(IsDurationVisible));
@@ -1541,6 +1651,12 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
             sound.Haptics.Strength = Math.Clamp(HapticStrength, 0, 200);
         }
 
+        SpecialActionEffect? haptics = Effect(SpecialActionTypes.PlayHaptics);
+        if (haptics is not null)
+        {
+            haptics.Haptics.Strength = Math.Clamp(PatternStrength, 0, 200);
+        }
+
         SpecialActionEffect? battery = Effect(SpecialActionTypes.ShowBatteryLevel);
         if (battery is not null)
         {
@@ -1675,4 +1791,10 @@ public sealed partial class SpecialActionItem : ObservableObject, IDisposable
             _service.Save();
         }
     }
+
+    /// <summary>
+    /// What a screen reader announces for this item in a list.
+    /// </summary>
+    /// <returns>The label shown for it.</returns>
+    public override string ToString() => Name;
 }

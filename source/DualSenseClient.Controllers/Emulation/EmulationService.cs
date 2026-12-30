@@ -256,6 +256,13 @@ public sealed class EmulationService : IEmulationService
     /// </summary>
     private readonly SemaphoreSlim _creationGate = new SemaphoreSlim(1, 1);
 
+    /// <summary>
+    /// Personas unhooked from their entry and waiting to be detached. Guarded by <see cref="_sync"/>;
+    /// every queued persona stays in <see cref="_inFlightEmulationPersonas"/> until detached.
+    /// </summary>
+    private readonly List<(EmulationServer Server, VirtualUsbDevice Persona, VirtualControllerBase? Controller, string ProductName)> _pendingDetaches =
+        new List<(EmulationServer, VirtualUsbDevice, VirtualControllerBase?, string)>();
+
     private bool _disposed;
 
     /// <inheritdoc/>
@@ -320,6 +327,12 @@ public sealed class EmulationService : IEmulationService
                 _entries.Clear();
                 _temporaryModes.Clear();
                 _inputForwardingDevices.Clear();
+            }
+
+            DrainDetachQueue();
+
+            lock (_sync)
+            {
                 // Every creation has finished by now (the gate was drained above); never leave
                 // the in-flight persona spotlight behind.
                 _inFlightEmulationPersonas.Clear();
@@ -395,6 +408,8 @@ public sealed class EmulationService : IEmulationService
         {
             _ = CreateVirtualControllerAsync(entry, settle);
         }
+
+        StartDetachDrainIfQueued();
     }
 
     /// <summary>
@@ -626,6 +641,116 @@ public sealed class EmulationService : IEmulationService
         {
             _ = CreateVirtualControllerAsync(entry, false);
         }
+
+        StartDetachDrainIfQueued();
+    }
+
+    /// <summary>
+    /// Whether a persona is waiting to be detached.
+    /// </summary>
+    private bool HasPendingDetaches()
+    {
+        lock (_sync)
+        {
+            return _pendingDetaches.Count > 0;
+        }
+    }
+
+    /// <summary>
+    /// Detaches queued personas in the background. Creations drain the queue themselves; this covers
+    /// removals, mode-off changes and creations that return early.
+    /// </summary>
+    private void StartDetachDrainIfQueued()
+    {
+        if (!HasPendingDetaches())
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await _creationGate.WaitAsync();
+            try
+            {
+                DrainDetachQueue();
+            }
+            catch (Exception ex)
+            {
+                _log.Error("Failed to release a removed Emulation virtual device", ex);
+            }
+            finally
+            {
+                _creationGate.Release();
+            }
+        });
+    }
+
+    /// <summary>
+    /// Releases what each queued controller's game left on the physical device, then detaches and
+    /// unregisters the personas. A detach can take many seconds, so the caller
+    /// must hold <see cref="_creationGate"/> and must not hold <see cref="_sync"/>.
+    /// </summary>
+    private void DrainDetachQueue()
+    {
+        (EmulationServer Server, VirtualUsbDevice Persona, VirtualControllerBase? Controller, string ProductName)[] queued;
+        lock (_sync)
+        {
+            queued = _pendingDetaches.ToArray();
+            _pendingDetaches.Clear();
+        }
+
+        // All releases go first: a slow detach must not leave another controller's triggers on.
+        foreach ((_, _, VirtualControllerBase? controller, string productName) in queued)
+        {
+            ReleaseHostOutputs(controller, productName);
+        }
+
+        foreach ((EmulationServer server, VirtualUsbDevice persona, _, string productName) in queued)
+        {
+            try
+            {
+                if (!server.TryDetach(persona, out string? error))
+                {
+                    _log.Warning(
+                        $"Failed to detach the Emulation virtual device for {productName}: {error}; it may stay attached until the server stops");
+                }
+            }
+            catch (Exception ex)
+            {
+                _log.Warning($"Failed to detach the Emulation virtual device for {productName}; it may stay attached until the server stops", ex);
+            }
+
+            try
+            {
+                server.RemoveDevice(persona);
+            }
+            catch (Exception ex)
+            {
+                _log.Warning($"Failed to remove the Emulation virtual device for {productName}", ex);
+            }
+
+            lock (_sync)
+            {
+                _inFlightEmulationPersonas.Remove(persona);
+                MaybeTeardownEmulationServerLocked();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Releases a disposed controller's host outputs; a failure is logged and goes no further.
+    /// Writes to the device, so the caller must not hold <see cref="_sync"/>.
+    /// </summary>
+    private static void ReleaseHostOutputs(VirtualControllerBase? controller, string productName)
+    {
+        try
+        {
+            controller?.ReleaseHostOutputs();
+        }
+        catch (Exception ex)
+        {
+            _log.Warning($"Failed to release the game's outputs on {productName}", ex);
+        }
     }
 
     /// <summary>
@@ -692,6 +817,12 @@ public sealed class EmulationService : IEmulationService
         await _creationGate.WaitAsync();
         try
         {
+            // Never attach while an old device is still detaching. Off the caller's thread: a detach can be slow.
+            if (HasPendingDetaches())
+            {
+                await Task.Run(DrainDetachQueue);
+            }
+
             await CreateEmulationVirtualControllerAsync(entry, generation, mode, settleAfterRemoval);
         }
         catch (Exception ex)
@@ -823,6 +954,7 @@ public sealed class EmulationService : IEmulationService
         void CleanupAttachedPersona()
         {
             virtualController.Dispose();
+            ReleaseHostOutputs(virtualController as VirtualControllerBase, entry.Device.Info.ProductName);
             server.TryDetach(persona, out _);
             server.RemoveDevice(persona);
             lock (_sync)
@@ -837,6 +969,57 @@ public sealed class EmulationService : IEmulationService
             }
 
             personaHandled = true;
+        }
+
+        void CommitCreationLocked()
+        {
+            // Create the bridge before marking the persona handled: a constructor
+            // failure must flow through the catch below, which runs
+            // CleanupAttachedPersona and its bridge disposal.
+            entry.Microphone = CreateMicrophoneBridge(entry, virtualController, emulation, forwarding.MicrophoneEnabled);
+            personaHandled = true;
+            _inputForwardingDevices[entry.Device] = 0;
+            entry.Persona = persona;
+            entry.Virtual = virtualController;
+            ApplyPassthroughLocked(entry, forwarding);
+            _inFlightEmulationPersonas.Remove(persona);
+
+            // The controller-audio capture taps the Emulation persona's speaker endpoint
+            // and feeds the forwarder; a direct source feeds the forwarder itself (see
+            // SyncAudioLocked) and needs no controller capture.
+            IDisposable? capture = null;
+            if (audioSource == EmulationAudioSource.ControllerEndpoint
+                && audioEnabled
+                && IsSpeakerBearingAdapter(virtualController))
+            {
+                EnsureForwarderLocked(entry, emulation);
+                capture = TryCreateControllerCapture(virtualController, entry.Forwarder);
+            }
+
+            if (entry.Forwarder?.IsDisposed == true)
+            {
+                // The audio source was switched away and back mid-creation, tearing
+                // the forwarder down: drop the dead capture and rebuild from the
+                // current settings instead of publishing it.
+                capture?.Dispose();
+                capture = null;
+                EmulationSettings current = GetEmulationSettings(entry.Device);
+                audioSource = current.Forward.AudioSource;
+                audioApp = current.Forward.AudioApp;
+                audioEnabled = current.Forward.AudioEnabled;
+                if (audioSource == EmulationAudioSource.ControllerEndpoint
+                    && audioEnabled
+                    && IsSpeakerBearingAdapter(virtualController))
+                {
+                    EnsureForwarderLocked(entry, current);
+                    capture = TryCreateControllerCapture(virtualController, entry.Forwarder);
+                }
+            }
+
+            entry.Capture = capture;
+            WireGameCallbacksLocked(entry);
+            ApplyButtonMappingsLocked(virtualController, entry.Device);
+            SyncAudioLocked(entry, audioSource, audioApp, audioEnabled);
         }
 
         try
@@ -866,67 +1049,27 @@ public sealed class EmulationService : IEmulationService
                 virtualController.VirtualDevicePath = candidates.Single();
             }
 
+            bool stale;
             lock (_sync)
             {
-                if (IsStale(entry, generation))
+                stale = IsStale(entry, generation);
+                if (!stale)
                 {
-                    // The stale virtual device's path stays excluded: unexcluding before
-                    // the detach completes would let the watcher see it as a phantom.
-                    // Re-created devices reusing the path are still discoverable via
-                    // EnumerateIncludingExcluded during discovery.
-                    // The forwarder stays: it may be feeding direct system audio, which
-                    // lives independently of the virtual device.
-                    CleanupAttachedPersona();
-                    return;
+                    CommitCreationLocked();
                 }
+            }
 
-                // Create the bridge before marking the persona handled: a constructor
-                // failure must flow through the catch below, which runs
-                // CleanupAttachedPersona and its bridge disposal.
-                entry.Microphone = CreateMicrophoneBridge(entry, virtualController, emulation, forwarding.MicrophoneEnabled);
-                personaHandled = true;
-                _inputForwardingDevices[entry.Device] = 0;
-                entry.Persona = persona;
-                entry.Virtual = virtualController;
-                ApplyPassthroughLocked(entry, forwarding);
-                _inFlightEmulationPersonas.Remove(persona);
-
-                // The controller-audio capture taps the Emulation persona's speaker endpoint
-                // and feeds the forwarder; a direct source feeds the forwarder itself (see
-                // SyncAudioLocked) and needs no controller capture.
-                IDisposable? capture = null;
-                if (audioSource == EmulationAudioSource.ControllerEndpoint
-                    && audioEnabled
-                    && IsSpeakerBearingAdapter(virtualController))
-                {
-                    EnsureForwarderLocked(entry, emulation);
-                    capture = TryCreateControllerCapture(virtualController, entry.Forwarder);
-                }
-
-                if (entry.Forwarder?.IsDisposed == true)
-                {
-                    // The audio source was switched away and back mid-creation, tearing
-                    // the forwarder down: drop the dead capture and rebuild from the
-                    // current settings instead of publishing it.
-                    capture?.Dispose();
-                    capture = null;
-                    EmulationSettings current = GetEmulationSettings(entry.Device);
-                    audioSource = current.Forward.AudioSource;
-                    audioApp = current.Forward.AudioApp;
-                    audioEnabled = current.Forward.AudioEnabled;
-                    if (audioSource == EmulationAudioSource.ControllerEndpoint
-                        && audioEnabled
-                        && IsSpeakerBearingAdapter(virtualController))
-                    {
-                        EnsureForwarderLocked(entry, current);
-                        capture = TryCreateControllerCapture(virtualController, entry.Forwarder);
-                    }
-                }
-
-                entry.Capture = capture;
-                WireGameCallbacksLocked(entry);
-                ApplyButtonMappingsLocked(virtualController, entry.Device);
-                SyncAudioLocked(entry, audioSource, audioApp, audioEnabled);
+            if (stale)
+            {
+                // The stale virtual device's path stays excluded: unexcluding before
+                // the detach completes would let the watcher see it as a phantom.
+                // Re-created devices reusing the path are still discoverable via
+                // EnumerateIncludingExcluded during discovery.
+                // The forwarder stays: it may be feeding direct system audio, which
+                // lives independently of the virtual device.
+                // Outside the lock: the detach can take many seconds.
+                CleanupAttachedPersona();
+                return;
             }
 
             entry.MarkRunning(mode, virtualController.VirtualDevicePath,
@@ -1102,29 +1245,15 @@ public sealed class EmulationService : IEmulationService
 
     /// <summary>
     /// Copies the forwarding settings with the audio source overridden, so a temporary
-    /// override never mutates the stored (or profile-bound) object. The microphone
-    /// passthrough switch is carried over. Caller must hold no lock for the copy itself.
+    /// override never mutates the stored (or profile-bound) object. Every other setting
+    /// is carried over. Caller must hold no lock for the copy itself.
     /// </summary>
     private static ForwardSettings CloneForward(ForwardSettings source, EmulationAudioSource audioSource, string audioApp)
     {
-        return new ForwardSettings
-        {
-            AudioOutput = source.AudioOutput,
-            Volume = source.Volume,
-            AudioBufferLength = source.AudioBufferLength,
-            PacketMode = source.PacketMode,
-            Haptics = source.Haptics,
-            ForceAudioHaptics = source.ForceAudioHaptics,
-            Rumble = source.Rumble,
-            Triggers = source.Triggers,
-            Lightbar = source.Lightbar,
-            PlayerLeds = source.PlayerLeds,
-            HapticsEnabled = source.HapticsEnabled,
-            AudioEnabled = source.AudioEnabled,
-            MicrophoneEnabled = source.MicrophoneEnabled,
-            AudioSource = audioSource,
-            AudioApp = audioApp
-        };
+        ForwardSettings copy = source.Clone();
+        copy.AudioSource = audioSource;
+        copy.AudioApp = audioApp;
+        return copy;
     }
 
     /// <summary>
@@ -1747,6 +1876,7 @@ public sealed class EmulationService : IEmulationService
             virtualDualShock4.OutputStateReceived -= forwarder.UpdateGameOutputState;
         }
 
+        forwarder.ForgetGameOutputState();
         entry.AudioCallbacksWired = false;
     }
 
@@ -1924,7 +2054,7 @@ public sealed class EmulationService : IEmulationService
     }
 
     /// <summary>
-    /// Detaches and unregisters the entry's persona, keeping direct system audio running: its
+    /// Unhooks the entry's virtual device and queues its persona for detaching, keeping direct system audio running: its
     /// forwarder outlives the virtual device. A forwarder that only ever served the virtual
     /// controller's capture is disposed with it.
     /// Caller must hold <see cref="_sync"/>.
@@ -1963,22 +2093,19 @@ public sealed class EmulationService : IEmulationService
         // completes would let the watcher see the still-attached device as a phantom.
         // Re-created devices reusing the path are still discoverable via
         // EnumerateIncludingExcluded during discovery.
+        // Only unsubscribes, so it is safe under the lock.
         virtualController.Dispose();
         if (entry.Persona is { } persona && _emulationServer is { } emulationServer)
         {
-            if (!emulationServer.TryDetach(persona, out string? error))
-            {
-                _log.Warning(
-                    $"Failed to detach the Emulation virtual device for {entry.Device.Info.ProductName}: {error}; it may stay attached until the server stops");
-            }
-
-            emulationServer.RemoveDevice(persona);
+            // Detaching can take many seconds: queued for DrainDetachQueue, outside the lock. The
+            // in-flight set keeps the server running until then.
+            _inFlightEmulationPersonas.Add(persona);
+            _pendingDetaches.Add((emulationServer, persona, virtualController as VirtualControllerBase,
+                entry.Device.Info.ProductName));
         }
 
         entry.Persona = null;
 
-        // Reclaim the shared server once its last user is gone (the persona is detached and
-        // unregistered).
         MaybeTeardownEmulationServerLocked();
         return true;
     }

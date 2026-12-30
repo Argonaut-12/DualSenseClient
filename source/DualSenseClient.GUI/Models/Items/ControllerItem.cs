@@ -102,4 +102,10 @@ public sealed partial class ControllerItem : ObservableObject
         FirmwareInfo = (device as DualSenseDevice)?.FirmwareInfo;
         PairingInfo = (device as DualSenseDevice)?.PairingInfo;
     }
+
+    /// <summary>
+    /// What a screen reader announces for this item in a list.
+    /// </summary>
+    /// <returns>The label shown for it.</returns>
+    public override string ToString() => $"{DisplayName} {ConnectionLabel}";
 }

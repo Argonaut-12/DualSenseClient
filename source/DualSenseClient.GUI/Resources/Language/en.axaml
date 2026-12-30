@@ -93,6 +93,9 @@
     <sys:String x:Key="DeviceInfoPage.Battery.Level">Battery Level</sys:String>
     <sys:String x:Key="DeviceInfoPage.Battery.PowerState">Power State</sys:String>
     <!-- Common -->
+    <sys:String x:Key="Common.Color.Blue">Blue</sys:String>
+    <sys:String x:Key="Common.Color.Green">Green</sys:String>
+    <sys:String x:Key="Common.Color.Red">Red</sys:String>
     <sys:String x:Key="Common.Connection.Bluetooth">Bluetooth</sys:String>
     <sys:String x:Key="Common.Connection.Dongle">Dongle</sys:String>
     <sys:String x:Key="Common.Connection.Unknown">Unknown</sys:String>
@@ -162,6 +165,9 @@
     <sys:String x:Key="DeviceInfoPage.Monitor.Motion.GyroX">Gyro X</sys:String>
     <sys:String x:Key="DeviceInfoPage.Monitor.Motion.GyroY">Gyro Y</sys:String>
     <sys:String x:Key="DeviceInfoPage.Monitor.Motion.GyroZ">Gyro Z</sys:String>
+    <sys:String x:Key="DeviceInfoPage.Monitor.Status.ConnectionQuality">Connection quality</sys:String>
+    <sys:String x:Key="DeviceInfoPage.Monitor.Status.ConnectionQuality.Gap">Longest gap {gap} ms</sys:String>
+    <sys:String x:Key="DeviceInfoPage.Monitor.Status.ConnectionQuality.GapAndLost">Longest gap {gap} ms, {lost} lost</sys:String>
     <sys:String x:Key="DeviceInfoPage.Monitor.Status.PollingRate">Polling rate</sys:String>
     <sys:String x:Key="DeviceInfoPage.Monitor.Sticks.LeftX">Left X</sys:String>
     <sys:String x:Key="DeviceInfoPage.Monitor.Sticks.LeftY">Left Y</sys:String>
@@ -324,6 +330,17 @@
     <sys:String x:Key="CustomizationPage.Lightbar.Palette.Add">Add color</sys:String>
     <sys:String x:Key="CustomizationPage.Lightbar.Palette.Remove">Remove</sys:String>
     <sys:String x:Key="CustomizationPage.Lightbar.Palette.Reset">Reset to rainbow</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset">Preset</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Battery">Battery level</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Custom">Custom</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Ember">Ember</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Music">Music</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Night">Night</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Ocean">Ocean</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Off">Off</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.PlayStationBlue">PlayStation blue</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Police">Police</sys:String>
+    <sys:String x:Key="CustomizationPage.Lightbar.Preset.Rainbow">Rainbow</sys:String>
     <sys:String x:Key="CustomizationPage.Lightbar.RandomColor">Random color</sys:String>
     <sys:String x:Key="CustomizationPage.Lightbar.Speed">Speed</sys:String>
     <sys:String x:Key="CustomizationPage.Lightbar.Title">Lightbar</sys:String>
@@ -346,6 +363,16 @@
     <sys:String x:Key="CustomizationPage.OverrideVirtualLights.Title">Override virtual controller lights</sys:String>
     <sys:String x:Key="CustomizationPage.OverrideVirtualLights.Description">Use this profile's lightbar, player LEDs, and microphone LED instead of the virtual controller's output</sys:String>
     <!-- OutputTest -->
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Override">Override game triggers</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Override.Description">When off, these effects apply only while the game uses none of its own</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Mode">Mode</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Preset">Preset</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Preset.Custom">Custom</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Preset.Pistol">Pistol</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Preset.HeavyTrigger">Heavy trigger</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Preset.MachineGun">Machine gun</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Preset.BrakePedal">Brake pedal</sys:String>
+    <sys:String x:Key="CustomizationPage.ProfileTriggers.Preset.GasPedal">Gas pedal</sys:String>
     <sys:String x:Key="CustomizationPage.OutputTest.Triggers.End">End position</sys:String>
     <sys:String x:Key="CustomizationPage.OutputTest.Triggers.Force">Force</sys:String>
     <sys:String x:Key="CustomizationPage.OutputTest.Triggers.Frequency">Frequency</sys:String>
@@ -401,6 +428,23 @@
     <sys:String x:Key="CustomizationPage.Profiles.Description">Create, edit, and manage controller profiles</sys:String>
     <sys:String x:Key="CustomizationPage.Profiles.Duplicate">Duplicate the selected profile</sys:String>
     <sys:String x:Key="CustomizationPage.Profiles.Empty">No profiles yet. Use the add button to create one.</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Export">Export the selected profile</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Export.Error.Message">The profile could not be exported.</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Export.Error.Title">Export failed</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Export.Picker">Export profile</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import">Import a profile</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Error.Invalid">This file is not a valid DualSense profile. Nothing was changed.</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Error.Newer">This profile was exported by a newer version of the application. Nothing was changed.</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Error.Save">The profile could not be imported. See the log for details.</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Error.Title">Import failed</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Error.TooLarge">The file is larger than 1 MB. Nothing was changed.</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.FileType">Profile file</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Link.Message">Use the profile "{name}" automatically for these programs?&#10;{programs}</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Link.Title">Link programs</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Picker">Import profile</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Success.Added">Rules added: {count}</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Success.Skipped">Rules skipped because an existing rule already matches the same program: {count}</sys:String>
+    <sys:String x:Key="CustomizationPage.Profiles.Import.Success.Title">Profile imported</sys:String>
     <sys:String x:Key="CustomizationPage.Profiles.New">Create a new profile</sys:String>
     <sys:String x:Key="CustomizationPage.Profiles.Title">Profiles</sys:String>
     <!-- SpecialActions -->
@@ -476,12 +520,20 @@
     <sys:String x:Key="CustomizationPage.SpecialActions.Import.ToolTip">Import special actions from a file</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Name">Name</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.New">Create a new special action</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Effects.Haptics">Play haptic pattern</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Haptics">Haptic pattern</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Haptics.Hint">If the action also plays a sound, only the sound is played and the pattern is skipped.</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Haptics.None">No pattern</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Haptics.Pattern">Haptic pattern</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Haptics.Strength">Pattern strength</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Sound">Sound file</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Sound.Browse.ToolTip">Choose the audio file to play through the controller</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Sound.Haptics">Haptic feedback</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Sound.Output.Headset">External (Headset)</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Sound.Output.Speaker">Controller (Speaker)</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Sound.Output">Sound output</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Sound.PickTitle">Choose a sound file</sys:String>
+    <sys:String x:Key="CustomizationPage.SpecialActions.Sound.Volume">Sound volume</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Sound.Placeholder">No file selected</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Title">Special Actions</sys:String>
     <sys:String x:Key="CustomizationPage.SpecialActions.Trigger">Trigger</sys:String>
@@ -491,6 +543,80 @@
 
     <!-- EmulationPage -->
     <!-- Audio -->
+    <sys:String x:Key="CustomizationPage.Gyro.GameDeadzone">Game deadzone (%)</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.InvertX">Invert horizontal</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.InvertY">Invert vertical</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Mode">Move the right stick</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Mode.Always">Always</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Mode.Off">Off</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Mode.WhileL2">While L2 is held</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Mode.WhileTouchpad">While touching the touchpad</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Note">Works only through the virtual controller</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Sensitivity">Sensitivity</sys:String>
+    <sys:String x:Key="CustomizationPage.Gyro.Title">Gyro aiming</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Title">Haptic patterns</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Description">Design vibrations for the haptic actuators and use them in special actions.</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Picker">Haptic pattern</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.New">New</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Duplicate">Duplicate</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Delete">Delete</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Play">Play</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Stop">Stop</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.NewName">New pattern</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.ReadOnly">Built-in patterns cannot be changed. Duplicate one to edit it.</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Name">Pattern name</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Repeat">Repeat</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.AddStep">Add step</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Total">Total: {0:0.##} s of {1} s</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Graph">Strength over time: left above the line, right below</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Graph.Left">L</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Graph.Right">R</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Duration">Duration (ms)</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Left">Left strength (%)</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Right">Right strength (%)</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Frequency">Frequency (Hz)</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Frequency.Soft">Soft</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Frequency.Sharp">Sharp</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Shape.Constant">Constant</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Shape.FadeIn">Fade in</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Shape.FadeOut">Fade out</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.Title">Step {0}</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.DurationName">Step {0} duration</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.LeftName">Step {0} left strength</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.RightName">Step {0} right strength</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.FrequencyName">Step {0} frequency</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.ShapeName">Step {0} shape</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.MoveUpName">Move step {0} up</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.MoveDownName">Move step {0} down</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.DuplicateName">Duplicate step {0}</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.Step.RemoveName">Remove step {0}</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.Click">Click</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.DoubleClick">Double click</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.Heartbeat">Heartbeat</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.Alert">Alert</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.Explosion">Explosion</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.Engine">Engine</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.Sweep">Sweep left to right</sys:String>
+    <sys:String x:Key="CustomizationPage.Haptics.BuiltIn.GentlePulse">Gentle pulse</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Title">Sticks</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Note">These settings reach games only through the virtual controller.</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Left">Left stick</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Right">Right stick</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Left.Preview">Left stick position</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Right.Preview">Right stick position</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Deadzone">Deadzone (%)</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Sensitivity">Sensitivity</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Sensitivity.Finer">Finer near the centre</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Sensitivity.Faster">Faster</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration">Calibration</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.Start">Start</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.Finish">Finish</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.Cancel">Cancel</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.Reset">Reset</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.None">This controller is not calibrated.</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.Saved">This controller is calibrated.</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.Rest">Let go of both sticks and wait a moment.</sys:String>
+    <sys:String x:Key="CustomizationPage.Sticks.Calibration.Range">Rotate both sticks around their edges a few times, then choose Finish.</sys:String>
     <sys:String x:Key="EmulationPage.Audio.Description">Play audio to your PC, the DualSense speaker, headset, or haptics</sys:String>
     <sys:String x:Key="EmulationPage.Audio.File">File</sys:String>
     <sys:String x:Key="EmulationPage.Audio.FileType">Audio files</sys:String>
@@ -506,6 +632,8 @@
     <sys:String x:Key="EmulationPage.Audio.Output.Speaker">Speaker</sys:String>
     <sys:String x:Key="EmulationPage.Audio.OutputVolume">Playback Volume</sys:String>
     <sys:String x:Key="EmulationPage.Audio.PickTitle">Open audio file</sys:String>
+    <sys:String x:Key="EmulationPage.Audio.PlayPause">Play or pause</sys:String>
+    <sys:String x:Key="EmulationPage.Audio.Position">Playback position</sys:String>
     <sys:String x:Key="EmulationPage.Audio.Title">Audio Player</sys:String>
     <!-- Binding -->
     <sys:String x:Key="EmulationPage.Binding.OutputClick">click only</sys:String>
@@ -697,8 +825,23 @@
     <!-- SettingsPage -->
     <!-- Debug -->
     <sys:String x:Key="SettingsPage.Debug.Description">Logging and diagnostics</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Export.Button">Export…</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Export.Description">Saves a ZIP with a report and the latest logs. Names, addresses and folder paths are removed; look it over before sharing it.</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Export.Done.Message">The diagnostics file was saved.</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Export.Done.Title">Diagnostics exported</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Export.Error.Message">The diagnostics could not be exported. See the log for details.</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Export.Error.Title">Export failed</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Export.Title">Export diagnostics</sys:String>
     <sys:String x:Key="SettingsPage.Debug.LogLevel.Description">Set the minimum logging verbosity</sys:String>
     <sys:String x:Key="SettingsPage.Debug.LogLevel.Title">Log Level</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.OpenLogs">Log folder</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.OpenLogs.Button">Open log folder</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.OpenLogs.Error.Message">The log folder could not be opened. See the log for details.</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.OpenLogs.Error.Title">Could not open the folder</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Problems.Description">Warnings and errors since the application started</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Problems.None">No warnings or errors this session.</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Problems.Refresh">Refresh</sys:String>
+    <sys:String x:Key="SettingsPage.Debug.Problems.Title">Recent problems</sys:String>
     <sys:String x:Key="SettingsPage.Debug.Title">Debug</sys:String>
     <!-- Dongle -->
     <sys:String x:Key="SettingsPage.Dongle.Description">Dongle firmware and bootloader tools</sys:String>
@@ -770,6 +913,10 @@
     <sys:String x:Key="SettingsPage.Window.Description">Tray icon and window behavior</sys:String>
     <sys:String x:Key="SettingsPage.Window.StartInTray.Description">Start the application with its window hidden in the system tray</sys:String>
     <sys:String x:Key="SettingsPage.Window.StartInTray.Title">Start in Tray</sys:String>
+    <sys:String x:Key="SettingsPage.Window.StartWithWindows.Description">Open the application hidden in the system tray when you sign in to Windows</sys:String>
+    <sys:String x:Key="SettingsPage.Window.StartWithWindows.Error.Message">The Windows startup setting could not be changed. See the log for details.</sys:String>
+    <sys:String x:Key="SettingsPage.Window.StartWithWindows.Error.Title">Start with Windows</sys:String>
+    <sys:String x:Key="SettingsPage.Window.StartWithWindows.Title">Start with Windows</sys:String>
     <sys:String x:Key="SettingsPage.Window.Title">Window</sys:String>
 
     <!-- AudioSource -->

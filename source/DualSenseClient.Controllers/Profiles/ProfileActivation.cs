@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using DualSenseClient.Controllers.Devices;
 using DualSenseClient.Settings;
 using DualSenseClient.Settings.Sections;
@@ -37,11 +38,19 @@ public sealed class ActiveProfileChangedEventArgs : EventArgs
 public interface IProfileActivation : IDisposable
 {
     /// <summary>
-    /// Resolves the profile a controller should use: its bound profile, or the default.
+    /// The profile the controller is using: temporary, else bound, else default.
     /// </summary>
     /// <param name="device">The controller.</param>
-    /// <returns>The active profile, or <c>null</c> when none is available.</returns>
+    /// <returns>The profile, or <c>null</c> when none exists.</returns>
     Profile? GetActiveProfile(DualSenseDevice device);
+
+    /// <summary>
+    /// Records the profile that temporarily overrides the controller's bound profile (an auto
+    /// profile rule). Applies nothing; <see cref="Bind"/> clears it. Safe to call from any thread.
+    /// </summary>
+    /// <param name="device">The controller.</param>
+    /// <param name="profileName">The temporary profile name, or <c>null</c> to clear it.</param>
+    void SetTemporaryProfile(DualSenseDevice device, string? profileName);
 
     /// <summary>
     /// Applies the controller's active profile to its light outputs.
@@ -92,6 +101,12 @@ public sealed class ProfileActivation : IProfileActivation
     private readonly ProfileService _profiles;
     private readonly ControllerInfoService _controllers;
     private readonly IControllerTracker _tracker;
+
+    /// <summary>
+    /// Temporary profile name per controller; weak keys, so disposed controllers are not kept alive.
+    /// </summary>
+    private readonly ConditionalWeakTable<DualSenseDevice, string> _temporary = new ConditionalWeakTable<DualSenseDevice, string>();
+
     private bool _disposed;
 
     /// <summary>
@@ -114,8 +129,27 @@ public sealed class ProfileActivation : IProfileActivation
     /// <inheritdoc/>
     public Profile? GetActiveProfile(DualSenseDevice device)
     {
-        string? profileName = _controllers.GetBoundProfileName(device.Key) ?? ProfileService.DefaultProfileName;
-        return _profiles.GetProfile(profileName);
+        // Temporary, then bound, then default; a name without a profile falls through.
+        Profile? profile = _temporary.TryGetValue(device, out string? temporary) ? _profiles.GetProfile(temporary) : null;
+        if (profile is null && _controllers.GetBoundProfileName(device.Key) is string bound)
+        {
+            profile = _profiles.GetProfile(bound);
+        }
+
+        return profile ?? _profiles.GetProfile(ProfileService.DefaultProfileName);
+    }
+
+    /// <inheritdoc/>
+    public void SetTemporaryProfile(DualSenseDevice device, string? profileName)
+    {
+        if (profileName is null)
+        {
+            _temporary.Remove(device);
+        }
+        else
+        {
+            _temporary.AddOrUpdate(device, profileName);
+        }
     }
 
     /// <inheritdoc/>
@@ -140,6 +174,8 @@ public sealed class ProfileActivation : IProfileActivation
     public void Bind(DualSenseDevice device, Profile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        // An explicit choice wins until the auto profile result changes.
+        _temporary.Remove(device);
         _controllers.SetControllerProfile(device.Key, profile.Name);
         Activate(device, profile);
     }
@@ -155,6 +191,14 @@ public sealed class ProfileActivation : IProfileActivation
         // Update the bindings before saving: ProfilesChanged re-activates every tracked
         // controller, so it must see the renamed profile already bound.
         _controllers.UpdateProfileName(oldName, newName.Trim());
+        foreach (DualSenseDevice device in _tracker.Controllers.OfType<DualSenseDevice>())
+        {
+            if (_temporary.TryGetValue(device, out string? temporary) && string.Equals(temporary, oldName, StringComparison.OrdinalIgnoreCase))
+            {
+                _temporary.AddOrUpdate(device, newName.Trim());
+            }
+        }
+
         _profiles.Save();
         return true;
     }

@@ -91,8 +91,9 @@ public sealed class AutoProfileCoordinator : IDisposable
     /// The effective auto state per controller: applied profile name, emulation mode and
     /// variant overrides (<c>null</c> mode means no override), trigger effect snapshots
     /// (<c>null</c> means no override), hiding override (<c>null</c>
-    /// means no override), and the effective forwarded-audio source (the rule's override,
-    /// or the controller's stored setting when the rule leaves it unchanged). Compared
+    /// means no override), the effective forwarded-audio source (the rule's override,
+    /// or the controller's stored setting when the rule leaves it unchanged), and the
+    /// rule's audio overrides themselves (<c>null</c> means no override). Compared
     /// every tick so rule edits apply while focus is unchanged.
     /// </summary>
     private readonly Dictionary<DualSenseDevice, (string ProfileName, EmulationMode? Mode, DualSenseVariant? DsVariant,
@@ -100,10 +101,10 @@ public sealed class AutoProfileCoordinator : IDisposable
         int Period, int EndStrength)? LeftTrigger,
         (int Mode, int Start, int End, int Force, int Frequency, int SnapForce, int FirstFoot, int SecondFoot, int AmplitudeB, int Period, int EndStrength)?
         RightTrigger, bool? Hide,
-        EmulationAudioSource AudioSource, string AudioApp)> _applied =
+        EmulationAudioSource AudioSource, string AudioApp, EmulationAudioSource? RuleAudioSource, string? RuleAudioApp)> _applied =
         new Dictionary<DualSenseDevice, (string, EmulationMode?, DualSenseVariant?, DualShock4Variant?,
             (int, int, int, int, int, int, int, int, int, int, int)?, (int, int, int, int, int, int, int, int, int, int, int)?, bool?, EmulationAudioSource,
-            string)>();
+            string, EmulationAudioSource?, string?)>();
 
     /// <summary>
     /// The hidden state per controller before the hiding override was applied,
@@ -177,7 +178,7 @@ public sealed class AutoProfileCoordinator : IDisposable
     /// Runs one poll: resolves the foreground app once, then applies or reverts the
     /// matching rule per tracked controller. Runs on a timer thread.
     /// </summary>
-    private void Poll()
+    internal void Poll()
     {
         if (_disposed || !_foreground.IsSupported)
         {
@@ -189,6 +190,7 @@ public sealed class AutoProfileCoordinator : IDisposable
         HashSet<DualSenseDevice> current = devices.ToHashSet();
 
         bool emulationChanged = false;
+        List<(DualSenseDevice Device, string ProfileName)> notifications = new List<(DualSenseDevice, string)>();
         lock (_sync)
         {
             if (_disposed)
@@ -232,7 +234,7 @@ public sealed class AutoProfileCoordinator : IDisposable
                         EndStrength)? LeftTrigger,
                         (int Mode, int Start, int End, int Force, int Frequency, int SnapForce, int FirstFoot, int SecondFoot, int AmplitudeB, int Period, int
                         EndStrength)? RightTrigger, bool? Hide,
-                        EmulationAudioSource AudioSource, string AudioApp) applied)
+                        EmulationAudioSource AudioSource, string AudioApp, EmulationAudioSource? RuleAudioSource, string? RuleAudioApp) applied)
                     && string.Equals(applied.ProfileName, profileName, StringComparison.OrdinalIgnoreCase)
                     && applied.Mode == mode
                     && applied.DsVariant == dsVariant
@@ -241,7 +243,9 @@ public sealed class AutoProfileCoordinator : IDisposable
                     && applied.RightTrigger == rightTrigger
                     && applied.Hide == hide
                     && applied.AudioSource == effectiveAudioSource
-                    && string.Equals(applied.AudioApp, effectiveAudioApp, StringComparison.Ordinal))
+                    && string.Equals(applied.AudioApp, effectiveAudioApp, StringComparison.Ordinal)
+                    && applied.RuleAudioSource == ruleAudioSource
+                    && string.Equals(applied.RuleAudioApp, ruleAudioApp, StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -252,13 +256,21 @@ public sealed class AutoProfileCoordinator : IDisposable
                     EndStrength)? LeftTrigger,
                     (int Mode, int Start, int End, int Force, int Frequency, int SnapForce, int FirstFoot, int SecondFoot, int AmplitudeB, int Period, int
                     EndStrength)? RightTrigger, bool? Hide,
-                    EmulationAudioSource AudioSource, string AudioApp) previous);
+                    EmulationAudioSource AudioSource, string AudioApp, EmulationAudioSource? RuleAudioSource, string? RuleAudioApp) previous);
                 EmulationMode? previousMode = hadPrevious ? previous.Mode : null;
                 DualSenseVariant? previousDsVariant = hadPrevious ? previous.DsVariant : null;
                 DualShock4Variant? previousDs4Variant = hadPrevious ? previous.Ds4Variant : null;
+                EmulationAudioSource? previousRuleAudioSource = hadPrevious ? previous.RuleAudioSource : null;
+                string? previousRuleAudioApp = hadPrevious ? previous.RuleAudioApp : null;
                 bool profileChanged = hadPrevious
                                       && !string.Equals(previous.ProfileName, profileName, StringComparison.OrdinalIgnoreCase);
-                ApplyRule(device, profileName, mode, dsVariant, ds4Variant, ruleAudioSource, ruleAudioApp, profileChanged);
+                Profile? appliedProfile = ApplyRule(device, profileName, !string.IsNullOrEmpty(rule?.ProfileName), mode, dsVariant,
+                    ds4Variant, ruleAudioSource, ruleAudioApp);
+                if (profileChanged && appliedProfile is not null)
+                {
+                    notifications.Add((device, appliedProfile.Name));
+                }
+
                 bool hadTrigger = hadPrevious && (previous.LeftTrigger is not null || previous.RightTrigger is not null);
                 if (rule?.LeftTrigger is not null || rule?.RightTrigger is not null || hadTrigger)
                 {
@@ -266,12 +278,25 @@ public sealed class AutoProfileCoordinator : IDisposable
                 }
 
                 ApplyHiding(device, hide);
-                _applied[device] = (profileName, mode, dsVariant, ds4Variant, leftTrigger, rightTrigger, hide, effectiveAudioSource, effectiveAudioApp);
-                if (mode != previousMode || dsVariant != previousDsVariant || ds4Variant != previousDs4Variant)
+                _applied[device] = (profileName, mode, dsVariant, ds4Variant, leftTrigger, rightTrigger, hide, effectiveAudioSource, effectiveAudioApp,
+                    ruleAudioSource, ruleAudioApp);
+                if (mode != previousMode || dsVariant != previousDsVariant || ds4Variant != previousDs4Variant
+                    || ruleAudioSource != previousRuleAudioSource
+                    || !string.Equals(ruleAudioApp, previousRuleAudioApp, StringComparison.Ordinal))
                 {
                     emulationChanged = true;
                 }
             }
+        }
+
+        // Outside the lock: GetText calls the UI thread synchronously, and the UI thread may be waiting for _sync.
+        foreach ((DualSenseDevice device, string appliedName) in notifications)
+        {
+            string displayName = _controllers.GetDisplayName(device.Key, device.Info.ProductName);
+            string title = LocalizationService.GetText("Notification.AutoProfile.Title");
+            string message = string.Format(LocalizationService.GetText("Notification.AutoProfile.Message"),
+                displayName, appliedName);
+            _popups.ShowMessage(title, message);
         }
 
         if (emulationChanged)
@@ -283,24 +308,18 @@ public sealed class AutoProfileCoordinator : IDisposable
     /// <summary>
     /// Applies a profile and a temporary emulation mode, variant and forwarded-audio source
     /// override to a controller. Unknown profile names are skipped (the previous lights stay).
-    /// Shows a popup when the profile changed. Caller must hold <see cref="_sync"/>.
+    /// A profile named by the rule is recorded as temporary, so re-activations keep it.
+    /// Returns the applied profile, if any. Caller must hold <see cref="_sync"/>.
     /// </summary>
-    private void ApplyRule(DualSenseDevice device, string profileName, EmulationMode? mode, DualSenseVariant? dsVariant,
-        DualShock4Variant? ds4Variant, EmulationAudioSource? audioSource, string? audioApp, bool notify)
+    private Profile? ApplyRule(DualSenseDevice device, string profileName, bool fromRule, EmulationMode? mode,
+        DualSenseVariant? dsVariant, DualShock4Variant? ds4Variant, EmulationAudioSource? audioSource, string? audioApp)
     {
         Profile? profile = _profiles.GetProfile(profileName);
+        _profileActivation.SetTemporaryProfile(device, fromRule ? profile?.Name : null);
         if (profile is not null)
         {
             _log.Info($"Applying auto profile '{profile.Name}' to {device.Info.ProductName}");
             _profileActivation.Activate(device, profile);
-            if (notify)
-            {
-                string displayName = _controllers.GetDisplayName(device.Key, device.Info.ProductName);
-                string title = LocalizationService.GetText("Notification.AutoProfile.Title");
-                string message = string.Format(LocalizationService.GetText("Notification.AutoProfile.Message"),
-                    displayName, profile.Name);
-                _popups.ShowMessage(title, message);
-            }
         }
         else
         {
@@ -313,6 +332,7 @@ public sealed class AutoProfileCoordinator : IDisposable
             ds4Variant,
             audioSource,
             audioApp));
+        return profile;
     }
 
     /// <summary>
@@ -328,76 +348,12 @@ public sealed class AutoProfileCoordinator : IDisposable
                 settings.SecondFoot, settings.AmplitudeB, settings.Period, settings.EndStrength);
 
     /// <summary>
-    /// Builds the effect block for a trigger setting (<see cref="TriggerEffectBuilder.Off"/>
-    /// when unchanged or off), clamping hand-edited values into range. Invalid combinations
-    /// (e.g. end before start) fall back to Off so a bad slider never throws on the watcher thread.
-    /// </summary>
-    private static TriggerEffectBlock BuildTriggerEffect(TriggerEffectSettings? settings)
-    {
-        if (settings is null)
-        {
-            return TriggerEffectBuilder.Off();
-        }
-
-        try
-        {
-            byte start = (byte)Math.Clamp(settings.Start, 0, 9);
-            byte end = (byte)Math.Clamp(settings.End, 0, 9);
-            byte force = (byte)Math.Clamp(settings.Force, 0, 8);
-            byte frequency = (byte)Math.Clamp(settings.Frequency, 0, 255);
-            byte snapForce = (byte)Math.Clamp(settings.SnapForce, 0, 8);
-            byte firstFoot = (byte)Math.Clamp(settings.FirstFoot, 0, 6);
-            byte secondFoot = (byte)Math.Clamp(settings.SecondFoot, 0, 7);
-            byte amplitudeB = (byte)Math.Clamp(settings.AmplitudeB, 0, 7);
-            byte period = (byte)Math.Clamp(settings.Period, 0, 255);
-            byte endStrength = (byte)Math.Clamp(settings.EndStrength, 0, 8);
-            return settings.Mode switch
-            {
-                AutoProfileTriggerMode.Feedback => TriggerEffectBuilder.Feedback(start, force),
-                AutoProfileTriggerMode.Weapon => TriggerEffectBuilder.Weapon(
-                    (byte)Math.Clamp((int)start, 2, 7),
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 8), 8),
-                    force),
-                AutoProfileTriggerMode.Vibration => TriggerEffectBuilder.Vibration(start, force, frequency),
-                AutoProfileTriggerMode.Bow => TriggerEffectBuilder.Bow(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 8), 8),
-                    force,
-                    snapForce),
-                AutoProfileTriggerMode.Galloping => TriggerEffectBuilder.Galloping(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
-                    firstFoot,
-                    (byte)Math.Clamp((int)secondFoot, Math.Min((int)firstFoot + 1, 7), 7),
-                    frequency),
-                AutoProfileTriggerMode.Machine => TriggerEffectBuilder.Machine(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
-                    (byte)Math.Clamp((int)force, 0, 7),
-                    amplitudeB,
-                    frequency,
-                    period),
-                AutoProfileTriggerMode.SlopeFeedback => TriggerEffectBuilder.SlopeFeedback(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
-                    force,
-                    endStrength),
-                _ => TriggerEffectBuilder.Off()
-            };
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            return TriggerEffectBuilder.Off();
-        }
-    }
-
-    /// <summary>
-    /// Applies custom trigger effects to a controller. Unset sides are cleared to
-    /// <see cref="TriggerEffectBuilder.Off"/>, so a stale effect never sticks after
-    /// its rule stops matching. Caller must hold <see cref="_sync"/>.
+    /// Applies a rule's trigger effects as the <see cref="TriggerOwner.AutoProfile"/> owner.
+    /// Unset sides stay with the game; with both unset the owner is released, which restores
+    /// the game's effects. Caller must hold <see cref="_sync"/>.
     /// </summary>
     private void ApplyTriggers(DualSenseDevice device, TriggerEffectSettings? left, TriggerEffectSettings? right)
-        => device.SetTriggerEffects(BuildTriggerEffect(left), BuildTriggerEffect(right));
+        => device.SetTriggerOverride(TriggerOwner.AutoProfile, TriggerEffectBuilder.FromSettings(left), TriggerEffectBuilder.FromSettings(right));
 
     /// <summary>
     /// Applies a hiding override to a controller, capturing the pre-rule hidden state

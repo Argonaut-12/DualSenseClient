@@ -32,6 +32,17 @@ public sealed class ButtonBindingItem
     public string Details { get; }
 
     /// <summary>
+    /// What a screen reader calls this row's remove button.
+    /// </summary>
+    public string AccessibleRemoveName
+    {
+        get
+        {
+            return $"{LocalizationService.GetText("EmulationPage.Binding.Remove")}: {KeysDisplay}, {TargetDisplay}";
+        }
+    }
+
+    /// <summary>
     /// Creates the row for the given stored entry.
     /// </summary>
     public ButtonBindingItem(ButtonMappingEntry entry, EmulationPageViewModel owner)

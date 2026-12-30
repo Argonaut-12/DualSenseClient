@@ -174,7 +174,8 @@ public static class Changelog
             sha = string.Empty;
         }
 
-        return (Version.TryParse(s, out Version? version) ? version : null, sha);
+        // A pre-release suffix (1.1.0-beta) is not part of System.Version.
+        return (Version.TryParse(s.Split('-')[0], out Version? version) ? version : null, sha);
     }
 
     /// <summary>

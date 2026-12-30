@@ -9,7 +9,7 @@ Auto Profiles switch your controller's **profile**, **virtual controller mode an
 
 ## How It Works
 
-Rules are evaluated **top-down, first match wins**, about once per second against the focused program. When a rule matches, its profile, emulation mode and variant, trigger effects, forwarded audio source, and hiding are applied **temporarily** — your stored per-controller bindings are never modified. When no rule matches (or Auto Profiles are disabled), each controller falls back to its bound profile and stored emulation settings, the triggers are cleared, and the forwarded audio source and hidden state from before the rule are restored.
+Rules are evaluated **top-down, first match wins**, about once per second against the focused program. When a rule matches, its profile, emulation mode and variant, trigger effects, forwarded audio source, and hiding are applied **temporarily** — your stored per-controller bindings are never modified. When no rule matches (or Auto Profiles are disabled), each controller falls back to its bound profile and stored emulation settings, the rule's trigger effects are released, and the forwarded audio source and hidden state from before the rule are restored.
 
 A desktop notification is shown whenever the applied profile changes. Like other notifications, it follows the global notification toggle in Settings.
 
@@ -27,6 +27,8 @@ The hiding option is only shown when the [HidHide driver](controller-hiding.md) 
 ### Adaptive Triggers
 
 The rule editor has separate **L2** and **R2** trigger controls under **Adaptive Triggers**. Each trigger can be left unchanged, set to **Off** to clear the effect while the rule matches, or set to one of the effects from the [Rumble & Triggers](rumble-and-triggers.md#adaptive-triggers) guide. Selecting a mode shows only the sliders that apply to it.
+
+While a rule matches, its triggers override the game's and the [profile's](profiles.md#adaptive-triggers) effects, and the output test on the Customization page overrides the rule. A trigger left unchanged follows the profile and the game as usual. When the rule stops matching, their effects return.
 
 ### Audio Source
 

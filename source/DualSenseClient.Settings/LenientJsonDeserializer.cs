@@ -21,22 +21,37 @@ public abstract class LenientJsonDeserializer
     /// <returns>The deserialized object with invalid values kept as defaults.</returns>
     public static T Deserialize<T>(string json, JsonSerializerOptions options) where T : class, new()
     {
-        T defaults = new T();
+        TryDeserialize(json, options, out T result);
+        return result;
+    }
+
+    /// <summary>
+    /// Like <see cref="Deserialize{T}"/>, but also reports whether the document as a whole was usable.
+    /// Individually invalid values do not make a document unusable.
+    /// </summary>
+    /// <typeparam name="T">The type of object to deserialize to. Must have a parameterless constructor.</typeparam>
+    /// <param name="json">The JSON string to deserialize.</param>
+    /// <param name="options">The <see cref="JsonSerializerOptions"/> to use.</param>
+    /// <param name="result">The deserialized object, or defaults when the document is unusable.</param>
+    /// <returns><c>false</c> when the JSON does not parse or its root is not a usable object.</returns>
+    public static bool TryDeserialize<T>(string json, JsonSerializerOptions options, out T result) where T : class, new()
+    {
+        result = new T();
 
         try
         {
-            JsonNode? rootNode = JsonNode.Parse(json);
-            if (rootNode == null)
+            if (JsonNode.Parse(json) is not JsonObject rootNode)
             {
-                return defaults;
+                return false;
             }
 
-            MergeValues(defaults, rootNode, typeof(T), options);
-            return defaults;
+            MergeValues(result, rootNode, typeof(T), options);
+            return true;
         }
         catch
         {
-            return defaults;
+            result = new T();
+            return false;
         }
     }
 

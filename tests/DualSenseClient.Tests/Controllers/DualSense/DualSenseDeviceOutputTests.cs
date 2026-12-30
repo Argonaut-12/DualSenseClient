@@ -1,5 +1,6 @@
 using DualSenseClient.Controllers;
 using DualSenseClient.Controllers.Devices;
+using DualSenseClient.Controllers.DualSense.Audio;
 using DualSenseClient.Controllers.DualSense.Output;
 using DualSenseClient.Controllers.DualSense.Utilities;
 using DualSenseClient.Hid;
@@ -233,6 +234,29 @@ public class DualSenseDeviceOutputTests
             Assert.That(hid.LastWrite![0], Is.EqualTo(0x02));
             Assert.That(hid.LastWrite[1 + 2], Is.EqualTo(0x77));
         });
+    }
+
+    [TestCase(ConnectionType.Usb, true, 1)]
+    [TestCase(ConnectionType.Usb, false, 0)]
+    [TestCase(ConnectionType.Bluetooth, true, 0)]
+    public void LeaveRumbleMode_SendsAPlainReportOnlyForUsbHaptics(ConnectionType connection, bool haptics, int writes)
+    {
+        CapturingHidDevice hid = new CapturingHidDevice();
+        using DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(connection));
+
+        DualSenseAudioPlayer.LeaveRumbleMode(device, haptics);
+
+        Assert.That(hid.WriteCount, Is.EqualTo(writes));
+        if (writes > 0)
+        {
+            SetStateData sent = new SetStateData(hid.LastWrite!, 1);
+            Assert.Multiple(() =>
+            {
+                Assert.That(sent.ValidFlag0 & (ValidFlags.EnableRumbleEmulation | ValidFlags.UseRumbleNotHaptics),
+                    Is.EqualTo((ValidFlags)0));
+                Assert.That(sent.ValidFlag2 & ValidFlags.EnableImprovedRumbleEmu, Is.EqualTo((ValidFlags)0));
+            });
+        }
     }
 
     [Test]

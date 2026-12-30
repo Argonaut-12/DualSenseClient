@@ -1,13 +1,10 @@
 # Settings
 
-The **Settings** page controls updates, appearance, window behavior, notifications, and diagnostics. You can also access many of these options from the system tray without opening the main window.
+The **Settings** page controls appearance, window behavior, notifications, and diagnostics. You can also access many of these options from the system tray without opening the main window.
 
 ## Updates
 
-- **Release channel** — off follows stable releases; on follows nightly pre-release builds. The label shows the active channel.
-- **Automatically check for updates** — checks once per day during startup when enabled.
-- **Check for updates** — the button in the Settings header checks immediately.
-- When an update is available, the same header button becomes **Update** and starts the download.
+This build does not offer updates: the built-in updater targets the upstream project and would replace it. No update check is made and the update controls are hidden. Saved update settings are kept.
 
 ## DS5Dongle
 
@@ -47,6 +44,7 @@ The app provides a system tray icon so it can run in the background.
 | ------- | ------------ |
 | **Close to tray** | Closing the window hides it to the tray instead of quitting. Reopen it from the tray menu. |
 | **Start in tray** | Launch the app already hidden to the tray. |
+| **Start with Windows** | Windows only. Open the app hidden in the tray when you sign in. It can also be disabled from Task Manager's startup list. If you move the app's folder, start it once from the new place to update the registration. |
 | **Show battery percentage** | When enabled, the tray icon shows the active controller's battery as plain numbers. When disabled (or no controller has a known battery level), the app icon is shown instead, tinted with the current theme's accent color. |
 
 ### Tray Icon Menu
@@ -67,7 +65,7 @@ The app provides a system tray icon so it can run in the background.
 
 ## Notifications
 
-Desktop notification popups appear even when the main window is hidden to the tray.
+Desktop notification popups appear even when the main window is hidden to the tray. On Windows, popups are not shown while a full-screen game is in front; a low battery popup appears after it leaves the front.
 
 | Setting | What it does |
 | ------- | ------------ |
@@ -93,6 +91,14 @@ Choose the minimum logging verbosity:
 - Raising verbosity (e.g. to `Debug`) is useful when reporting a problem — see [Logs](../troubleshooting.md#logs) for where log files are stored.
 - Changes apply immediately at runtime.
 
+The same **Debug** section also helps when something goes wrong:
+
+- **Recent problems** lists the warnings and errors since the application started, newest first (at most 50). Select **Refresh** to read them again.
+- **Open log folder** shows the log files.
+- **Export diagnostics** saves a ZIP with a short report (versions, controllers, driver presence, recent problems) and up to three of the newest log files, 5 MB at most. Controller addresses, serial numbers, your Windows user name, profile folder and computer name, the folders of quoted file paths, audio file names and the names you gave controllers, profiles and special actions are replaced first. Settings and profile files are not included. Look through the ZIP before you share it.
+
+The **Connection quality** row on the Device Info page shows the longest gap between input reports in the last few seconds and, over USB, how many reports were lost. Bluetooth reports carry no counter for this, so only the gap is shown there.
+
 ## Other Window Controls
 
 Outside the Settings page, the title bar also exposes:
@@ -101,6 +107,6 @@ Outside the Settings page, the title bar also exposes:
 - A **Scan** toggle that starts/stops HID scanning for newly connected controllers.
 - A **Disconnect** button (visible only for Bluetooth controllers) that disconnects the selected controller.
 
-Connection, battery, charge, update, and special-action notices appear as desktop popups according to the notification settings above. Clicking an update popup opens the release page.
+Connection, battery, charge, update, and special-action notices appear as desktop popups according to the notification settings above.
 
 ![Title-bar controller picker with Scan and Disconnect controls](../assets/images/settings-titlebar.png)

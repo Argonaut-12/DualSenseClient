@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using DualSenseClient.GUI.Controls;
 using DualSenseClient.GUI.Models.Items;
 using DualSenseClient.GUI.Services;
+using DualSenseClient.GUI.ViewModels;
 using DualSenseClient.GUI.ViewModels.Pages;
 
 namespace DualSenseClient.GUI.Views.Pages;
@@ -36,6 +39,17 @@ public partial class CustomizationPage : UserControl
     public CustomizationPage()
     {
         InitializeComponent();
+
+        // Not recycled: a reused editor's sliders would clamp the previous profile's values to
+        // the next one's ranges and write them back.
+        IDataTemplate triggerEditor = new FuncDataTemplate<TriggerSideViewModel>((_, _) => new TriggerSideEditor(), false);
+        LeftTriggerHost.ContentTemplate = triggerEditor;
+        RightTriggerHost.ContentTemplate = triggerEditor;
+        IDataTemplate stickEditor = new FuncDataTemplate<StickSideViewModel>((_, _) => new StickSideEditor(), false);
+        LeftStickHost.ContentTemplate = stickEditor;
+        RightStickHost.ContentTemplate = stickEditor;
+        HapticEditorHost.ContentTemplate =
+            new FuncDataTemplate<HapticPatternEditorViewModel>((_, _) => new HapticPatternEditor(), false);
         _viewModel = App.Services.GetRequiredService<CustomizationPageViewModel>();
         DataContext = _viewModel;
     }
@@ -62,6 +76,8 @@ public partial class CustomizationPage : UserControl
     {
         _viewModel.FlushVibrationSettings();
         _viewModel.MonitorState?.ResetTestOutputs();
+        _viewModel.StickCalibration.Cancel();
+        _viewModel.HapticPatterns.Leave();
         base.OnUnloaded(e);
     }
 
@@ -212,6 +228,57 @@ public partial class CustomizationPage : UserControl
     }
 
     /// <summary>
+    /// Opens the platform file picker and imports the profile in the chosen file.
+    /// </summary>
+    private async void OnImportProfileClick(object? sender, RoutedEventArgs e)
+    {
+        TopLevel? top = TopLevel.GetTopLevel(this);
+        if (top?.StorageProvider is not { } provider)
+        {
+            return;
+        }
+
+        IReadOnlyList<IStorageFile> files = await provider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = LocalizationService.GetText("CustomizationPage.Profiles.Import.Picker"),
+            AllowMultiple = false,
+            FileTypeFilter = [ProfileJsonFileType]
+        });
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        await _viewModel.ImportProfile(files[0].Path.LocalPath);
+    }
+
+    /// <summary>
+    /// Opens the platform save picker and exports the selected profile to the chosen file.
+    /// </summary>
+    private async void OnExportProfileClick(object? sender, RoutedEventArgs e)
+    {
+        TopLevel? top = TopLevel.GetTopLevel(this);
+        if (top?.StorageProvider is not { } provider || _viewModel.SelectedProfile is not { } selected)
+        {
+            return;
+        }
+
+        IStorageFile? file = await provider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = LocalizationService.GetText("CustomizationPage.Profiles.Export.Picker"),
+            SuggestedFileName = SanitizeFileName(selected.Name) + ".json",
+            DefaultExtension = "json",
+            FileTypeChoices = [ProfileJsonFileType]
+        });
+        if (file is null)
+        {
+            return;
+        }
+
+        await _viewModel.ExportProfile(selected, file.Path.LocalPath);
+    }
+
+    /// <summary>
     /// Replaces characters that are not allowed in file names with underscores.
     /// </summary>
     private static string SanitizeFileName(string name)
@@ -227,7 +294,21 @@ public partial class CustomizationPage : UserControl
     }
 
     /// <summary>
-    /// The JSON file type filter used by the import and export pickers.
+    /// The JSON file type filter used by the profile import and export pickers.
+    /// </summary>
+    private static FilePickerFileType ProfileJsonFileType
+    {
+        get
+        {
+            return new FilePickerFileType(LocalizationService.GetText("CustomizationPage.Profiles.Import.FileType"))
+            {
+                Patterns = ["*.json"]
+            };
+        }
+    }
+
+    /// <summary>
+    /// The JSON file type filter used by the special action import and export pickers.
     /// </summary>
     private static FilePickerFileType SpecialActionJsonFileType
     {

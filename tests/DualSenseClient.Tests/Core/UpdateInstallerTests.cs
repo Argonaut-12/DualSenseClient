@@ -96,7 +96,7 @@ public class UpdateInstallerTests
     }
 
     [Test]
-    public async Task VerifyHashAsync_MissingSidecar_FallsBackToTrue()
+    public async Task VerifyHashAsync_MissingSidecar_FailsClosed()
     {
         string dir = Directory.CreateTempSubdirectory("update-test-").FullName;
         try
@@ -106,7 +106,7 @@ public class UpdateInstallerTests
             using HttpClient missing = new HttpClient(new CannedHandler(null));
             Assert.That(
                 await UpdateInstaller.VerifyHashAsync(file,
-                    "https://github.com/DualSenseClient/DualSenseClient/releases/download/v1.0.0-1.387d3de/DualSenseClient.zip", missing), Is.True);
+                    "https://github.com/DualSenseClient/DualSenseClient/releases/download/v1.0.0-1.387d3de/DualSenseClient.zip", missing), Is.False);
         }
         finally
         {
@@ -184,6 +184,16 @@ public class UpdateInstallerTests
         {
             Directory.Delete(dir, true);
         }
+    }
+
+    [TestCase("")]
+    [TestCase(" \n")]
+    public async Task VerifyHashAsync_EmptySidecar_FailsClosed(string sidecar)
+    {
+        using HttpClient empty = new HttpClient(new CannedHandler(sidecar));
+
+        // The file is never opened: the sidecar is refused first.
+        Assert.That(await UpdateInstaller.VerifyHashAsync("unused", "https://example.invalid/asset.zip", empty), Is.False);
     }
 
     private sealed class CannedHandler : HttpMessageHandler

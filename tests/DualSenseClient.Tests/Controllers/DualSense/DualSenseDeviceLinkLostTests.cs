@@ -48,6 +48,39 @@ public sealed class DualSenseDeviceLinkLostTests
         });
     }
 
+    [TestCase(typeof(InvalidOperationException))]
+    [TestCase(typeof(HidException))]
+    public void ReadLoop_WhenReportSubscriberThrows_KeepsReadingWithoutRaisingLinkLost(Type exceptionType)
+    {
+        FakeHidDevice hid = new FakeHidDevice
+        {
+            Report = InputReportTestData.UsbReport,
+            FeatureReport = new byte[20]
+        };
+        int received = 0;
+        using ManualResetEventSlim allReceived = new ManualResetEventSlim();
+        using ManualResetEventSlim linkLost = new ManualResetEventSlim();
+        using DualSenseDevice device = new DualSenseDevice(hid, new FakeHidDeviceInfo(ConnectionType.Usb));
+        device.LinkLost += (_, _) => linkLost.Set();
+        device.InputReportReceived += (_, _) =>
+        {
+            if (Interlocked.Increment(ref received) == 3)
+            {
+                allReceived.Set();
+            }
+
+            throw (Exception)Activator.CreateInstance(exceptionType, "subscriber failure")!;
+        };
+        hid.ReportsToReturn = 3;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(allReceived.Wait(WaitLimit), Is.True, "later reports never arrived");
+            Assert.That(linkLost.Wait(TimeSpan.FromMilliseconds(200)), Is.False, "a subscriber failure was treated as a disconnect");
+            Assert.That(device.IsConnected, Is.True);
+        });
+    }
+
     private sealed class FakeHidDevice : IHidDevice
     {
         public bool FailReads { get; set; }
@@ -66,6 +99,11 @@ public sealed class DualSenseDeviceLinkLostTests
         /// Report copied into the read buffer while <see cref="ReportsToReturn"/> is positive.
         /// </summary>
         public byte[]? Report { get; set; }
+
+        /// <summary>
+        /// Returned for every feature report; <see cref="DualSenseDevice.IsConnected"/> needs a non-empty one.
+        /// </summary>
+        public byte[] FeatureReport { get; set; } = [];
 
         public ushort VendorId
         {
@@ -135,7 +173,7 @@ public sealed class DualSenseDeviceLinkLostTests
 
         public int Write(byte[] buffer, int offset, int count) => count;
 
-        public byte[] GetFeatureReport(byte reportId, int bufferSize = 64) => [];
+        public byte[] GetFeatureReport(byte reportId, int bufferSize = 64) => FeatureReport;
 
         public void SendFeatureReport(byte[] buffer, int offset, int count)
         {

@@ -94,7 +94,7 @@ System (follows the OS), Light, Dark, AMOLED (true black for OLED), and PlayStat
 
 ### Does the app update itself?
 
-It can check for updates. Open **Settings → Updates** to choose the stable or nightly channel and enable automatic daily checks. When an update is available, the **Update** button in the Settings header downloads and installs it. See [Settings](guides/settings.md#updates).
+Not in this build: the built-in updater targets the upstream project, so update checks are off and the update controls are hidden. See [Settings](guides/settings.md#updates).
 
 ### Can I control the app without opening the window?
 

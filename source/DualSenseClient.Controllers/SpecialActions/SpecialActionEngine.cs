@@ -1,4 +1,5 @@
-﻿using DualSenseClient.Controllers.DualSense.Enum;
+﻿using DualSenseClient.Controllers.DualSense.Audio;
+using DualSenseClient.Controllers.DualSense.Enum;
 using DualSenseClient.Controllers.DualSense.Events;
 using DualSenseClient.Controllers.DualSense.Input;
 using DualSenseClient.Controllers.DualSense.Lightbar;
@@ -151,10 +152,10 @@ public readonly struct OutputStateOverride
 /// before the action fires, and interrupting it (pressing an extra button, releasing a
 /// combination button, or lifting the finger) resets the timer. Light actions can also be
 /// marked <see cref="SpecialAction.ApplyWhileHeld"/>: they are applied while the trigger is
-/// held and the controller reverts to its bound profile (see <see cref="ProfileProvider"/>)
+/// held and the controller reverts to its active profile (see <see cref="ProfileProvider"/>)
 /// once a combination button is released or the swipe finger is lifted. Alternatively they
 /// can carry a duration (<see cref="SpecialAction.DurationMs"/>): they stay applied for that
-/// long and the controller then reverts to its bound profile automatically, whether or not
+/// long and the controller then reverts to its active profile automatically, whether or not
 /// the trigger is still held. While a light action is active, its output fields (lightbar
 /// color, player LEDs) override the output state forwarded from a virtual controller (see
 /// <see cref="OutputStateOverride"/>), so the game cannot overwrite the action's output.
@@ -283,7 +284,7 @@ public sealed class SpecialActionEngine : IDisposable
 
     /// <summary>
     /// Timed light actions that are currently applied, keyed by action id and mapped to
-    /// their restore deadline (after which the bound profile is re-applied).
+    /// their restore deadline (after which the active profile is re-applied).
     /// </summary>
     private readonly Dictionary<Guid, DateTime> _timedActive = new Dictionary<Guid, DateTime>();
 
@@ -322,6 +323,11 @@ public sealed class SpecialActionEngine : IDisposable
     private ISpecialActionSoundPlayer? _soundPlayer;
 
     /// <summary>
+    /// The player of <see cref="SpecialActionTypes.PlayHaptics"/> actions, created on first use.
+    /// </summary>
+    private IHapticPatternPlayer? _patternPlayer;
+
+    /// <summary>
     /// Raised after an action has been executed.
     /// </summary>
     public event EventHandler<SpecialActionExecutedEventArgs>? ActionExecuted;
@@ -347,6 +353,16 @@ public sealed class SpecialActionEngine : IDisposable
     /// attached controller. When <c>null</c>, sound actions log a warning and do nothing.
     /// </summary>
     public Func<DualSenseDevice, ISpecialActionSoundPlayer>? SoundPlayerFactory { get; set; }
+
+    /// <summary>
+    /// Creates the player used by <see cref="SpecialActionTypes.PlayHaptics"/> actions.
+    /// </summary>
+    public Func<DualSenseDevice, IHapticPatternPlayer>? PatternPlayerFactory { get; set; }
+
+    /// <summary>
+    /// Resolves a haptic pattern by identifier.
+    /// </summary>
+    public Func<Guid, HapticPattern?>? PatternProvider { get; set; }
 
     /// <summary>
     /// Gets or sets whether touchpad-triggered actions are evaluated: swipe gestures
@@ -493,6 +509,10 @@ public sealed class SpecialActionEngine : IDisposable
                                      && _actions.Any(a => _sustainedActive.Contains(a.Id)
                                                           && a.Effects.Any(e => e.Enabled
                                                                                 && e.Type == SpecialActionTypes.PlaySound));
+            bool hadSustainedPattern = _sustainedActive.Count > 0
+                                       && _actions.Any(a => _sustainedActive.Contains(a.Id)
+                                                            && a.Effects.Any(e => e.Enabled
+                                                                                  && e.Type == SpecialActionTypes.PlayHaptics));
             // Snapshot the list: the caller passes the live settings collection, which the
             // UI thread keeps mutating (create/delete/import). Evaluating a stale snapshot
             // is safe and prevents a modified-during-enumeration exception on the read-loop
@@ -516,6 +536,11 @@ public sealed class SpecialActionEngine : IDisposable
                 if (hadSustainedSound)
                 {
                     StopSound();
+                }
+
+                if (hadSustainedPattern)
+                {
+                    StopPattern();
                 }
             }
 
@@ -717,7 +742,7 @@ public sealed class SpecialActionEngine : IDisposable
     /// Evaluates a gesture action against the touchpad state: fires (or schedules) it once
     /// its swipe is committed, and re-arms it when the finger lifts. Releasing the touch
     /// behaves like releasing a combination button: a pending hold is cancelled and a
-    /// while-held effect reverts to the bound profile.
+    /// while-held effect reverts to the active profile.
     /// </summary>
     private void EvaluateGestureAction(SpecialAction action)
     {
@@ -776,6 +801,11 @@ public sealed class SpecialActionEngine : IDisposable
                 StopSound();
             }
 
+            if (action.Effects.Any(e => e.Enabled && e.Type == SpecialActionTypes.PlayHaptics))
+            {
+                StopPattern();
+            }
+
             if (action.Effects.Any(e => e.Enabled
                                         && e.Type is SpecialActionTypes.SetLightbarColor
                                             or SpecialActionTypes.SetPlayerLeds
@@ -796,7 +826,7 @@ public sealed class SpecialActionEngine : IDisposable
 
     /// <summary>
     /// Fires actions whose hold deadline has passed while the exact combination is still
-    /// held, and restores the bound profile for timed light actions whose duration elapsed.
+    /// held, and restores the active profile for timed light actions whose duration elapsed.
     /// Called by the timer on the thread pool.
     /// </summary>
     private void CheckPendingHolds()
@@ -845,7 +875,7 @@ public sealed class SpecialActionEngine : IDisposable
                 Fire(action);
             }
 
-            // Timed light actions: restore the bound profile once their duration elapsed.
+            // Timed light actions: restore the active profile once their duration elapsed.
             foreach (Guid id in _timedActive.Keys.ToList())
             {
                 if (now >= _timedActive[id])
@@ -932,9 +962,11 @@ public sealed class SpecialActionEngine : IDisposable
             OutputStateOverride applied = default;
             bool lightbarTaken = effects.Any(e => e.Enabled && e.Type == SpecialActionTypes.SetLightbarColor);
             bool playerLedsTaken = effects.Any(e => e.Enabled && e.Type == SpecialActionTypes.SetPlayerLeds);
+            // A sound and a pattern would contend for the audio lane: the sound wins.
+            bool soundTaken = effects.Any(e => e.Enabled && e.Type == SpecialActionTypes.PlaySound);
             foreach (SpecialActionEffect effect in effects)
             {
-                if (effect.Enabled)
+                if (effect.Enabled && !(soundTaken && effect.Type == SpecialActionTypes.PlayHaptics))
                 {
                     applied = Combine(applied, ExecuteEffect(action.Id, effect, lightbarTaken, playerLedsTaken));
                 }
@@ -986,6 +1018,7 @@ public sealed class SpecialActionEngine : IDisposable
             or SpecialActionTypes.SetLightbarColor
             or SpecialActionTypes.SetPlayerLeds
             or SpecialActionTypes.PlaySound
+            or SpecialActionTypes.PlayHaptics
             or SpecialActionTypes.ShowBatteryLevel;
 
     /// <summary>
@@ -996,11 +1029,12 @@ public sealed class SpecialActionEngine : IDisposable
         type is SpecialActionTypes.SetLightbarColor
             or SpecialActionTypes.SetPlayerLeds
             or SpecialActionTypes.PlaySound
+            or SpecialActionTypes.PlayHaptics
             or SpecialActionTypes.ShowBatteryLevel;
 
     /// <summary>
     /// Whether an effect type supports the timed duration behavior (<see cref="SpecialAction.DurationMs"/>):
-    /// the light effects, which can be reverted by re-applying the bound profile.
+    /// the light effects, which can be reverted by re-applying the active profile.
     /// </summary>
     private static bool IsTimedEffect(string type) =>
         type is SpecialActionTypes.SetLightbarColor
@@ -1038,6 +1072,9 @@ public sealed class SpecialActionEngine : IDisposable
             case SpecialActionTypes.PlaySound:
                 PlaySound(effect, actionId);
                 return default;
+            case SpecialActionTypes.PlayHaptics:
+                PlayPattern(effect, actionId);
+                return default;
             case SpecialActionTypes.ShowBatteryLevel:
                 (byte Red, byte Green, byte Blue)? color;
                 byte? playerLeds;
@@ -1067,7 +1104,7 @@ public sealed class SpecialActionEngine : IDisposable
     /// <summary>
     /// Reverts a while-held or timed light action by re-applying the profile resolved via
     /// <see cref="ProfileProvider"/> (the protocol cannot read the current light state back,
-    /// so the bound profile is the source of truth). No-op when no provider is set or it
+    /// so the active profile is the source of truth). No-op when no provider is set or it
     /// resolves to <c>null</c>.
     /// </summary>
     private void RestoreBaseState()
@@ -1083,7 +1120,7 @@ public sealed class SpecialActionEngine : IDisposable
             return;
         }
 
-        _log.Debug("Restoring bound profile after special action");
+        _log.Debug("Restoring active profile after special action");
         try
         {
             _device.ApplyProfile(profile);
@@ -1262,6 +1299,37 @@ public sealed class SpecialActionEngine : IDisposable
     }
 
     /// <summary>
+    /// Plays the effect's haptic pattern. An unknown pattern is logged and ignored.
+    /// </summary>
+    private void PlayPattern(SpecialActionEffect effect, Guid actionId)
+    {
+        HapticPattern? pattern = effect.Haptics.Pattern is { } id ? PatternProvider?.Invoke(id) : null;
+        if (pattern is null || _device is null || PatternPlayerFactory is null)
+        {
+            _log.Warning($"Haptic action '{DescribeAction(actionId)}' has no playable pattern");
+            return;
+        }
+
+        _patternPlayer ??= PatternPlayerFactory(_device);
+        _patternPlayer.Play(pattern, effect.Haptics.Strength);
+    }
+
+    /// <summary>
+    /// Stops the pattern of a while-held haptic action.
+    /// </summary>
+    private void StopPattern()
+    {
+        try
+        {
+            _patternPlayer?.Stop();
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Failed to stop the haptic pattern", ex);
+        }
+    }
+
+    /// <summary>
     /// Drops a light action's held output fields when the action ends (released, timed
     /// out, or the configuration changed), keeping the most recently fired remaining
     /// action per field.
@@ -1368,5 +1436,7 @@ public sealed class SpecialActionEngine : IDisposable
 
         _soundPlayer?.Dispose();
         _soundPlayer = null;
+        _patternPlayer?.Dispose();
+        _patternPlayer = null;
     }
 }

@@ -33,7 +33,7 @@ Each action has exactly one trigger:
 | Setting | Range | Description |
 | ------- | ----- | ----------- |
 | **Hold time** | 0 – 10 s | How long the exact combination (or swipe) must be held before the action fires. `0` fires immediately. |
-| **Apply while held** | on/off | When enabled, light effects revert and sound stops as soon as you release the trigger, instead of staying applied. |
+| **Apply while held** | on/off | When enabled, light effects revert and sound or haptic patterns stop as soon as you release the trigger, instead of staying applied. |
 | **Show duration** | 0 – 60 s | How long light effects stay applied before the assigned profile is restored automatically. `0` keeps them applied. Ignored for Disconnect/Sound and when *Apply while held* is on. |
 
 ## Effects
@@ -46,6 +46,7 @@ An action can carry several effects at once, at most one per type. Pick the ones
 | **Set lightbar color** | Sets the lightbar to a chosen RGB color. Uses the color picker or Red/Green/Blue sliders. |
 | **Set player LEDs** | Sets the player LED layout — either a preset (Player 1 – 5) or individual LED 1 – 5 toggles. On hardware generations that do not report full LED support, only mirrored presets are available. |
 | **Play sound** | Plays an audio file (mp3, wav, flac, …) through the controller's **Speaker** or a **Headset** plugged into the controller jack. Configurable volume (0 – 255), and optional haptic feedback with strength (0 – 200%). |
+| **Play haptic pattern** | Plays a [haptic pattern](rumble-and-triggers.md#haptic-patterns) on the controller's actuators at a chosen strength (0 – 200%). If the action also plays a sound, only the sound is played. |
 | **Show battery level** | Shows the current charge on the **lightbar** (10 colors, one per 10% band), on the **player LEDs** as five gates (Generation 2/3 only), and/or in a desktop notification. Choose a color per lightbar level; missing entries fall back to the default gradient from red (low) through orange/yellow to green (full). |
 
 !!! note

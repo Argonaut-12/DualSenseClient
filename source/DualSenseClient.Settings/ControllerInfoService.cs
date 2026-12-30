@@ -121,6 +121,8 @@ public sealed class ControllerInfoService
     {
         lock (_lock)
         {
+            // Saving before the first load would overwrite the user's file with defaults.
+            _ = Settings;
             _log.Debug($"Saving controller info to '{_store.FilePath}'");
             _store.Save();
             ControllersChanged?.Invoke(this, EventArgs.Empty);
@@ -444,6 +446,41 @@ public sealed class ControllerInfoService
     /// <param name="settings">The vibration settings to store.</param>
     public void SaveVibrationSettings(ControllerKey key, VibrationSettings settings) =>
         SaveVibrationSettings(key.Mac, key.Path, settings);
+
+    /// <summary>
+    /// Gets the stick calibration stored for a controller, or <c>null</c> when there is none.
+    /// </summary>
+    /// <param name="key">The controller key.</param>
+    public StickCalibrationSettings? GetStickCalibration(ControllerKey key) =>
+        FindController(NormalizeMac(key.Mac), NormalizePath(key.Path))?.StickCalibration;
+
+    /// <summary>
+    /// Stores or removes a controller's stick calibration and persists the change.
+    /// The controller's entry is created if not registered yet.
+    /// </summary>
+    /// <param name="key">The controller key.</param>
+    /// <param name="calibration">The calibration, or <c>null</c> to remove it.</param>
+    public void SaveStickCalibration(ControllerKey key, StickCalibrationSettings? calibration)
+    {
+        string normalizedMac = NormalizeMac(key.Mac);
+        string normalizedPath = NormalizePath(key.Path);
+        if (string.IsNullOrEmpty(normalizedMac) && string.IsNullOrEmpty(normalizedPath))
+        {
+            return;
+        }
+
+        ControllerInfo? info = FindController(normalizedMac, normalizedPath);
+        if (info is null)
+        {
+            info = new ControllerInfo();
+            Settings.Controllers.Add(info);
+        }
+
+        info.MacAddress = normalizedMac;
+        info.DevicePath = normalizedPath;
+        info.StickCalibration = calibration;
+        Save();
+    }
 
     /// <summary>
     /// Renames a controller (its stored display name) and persists the change.

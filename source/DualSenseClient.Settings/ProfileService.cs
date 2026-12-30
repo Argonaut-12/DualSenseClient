@@ -120,7 +120,7 @@ public sealed class ProfileService
     /// <see cref="LightbarSettings.Clone"/> cannot handle either.
     /// </summary>
     /// <param name="settings">Settings just read from storage; not <see cref="Settings"/>, which would reload.</param>
-    private static void NormalizeLightbarSettings(ProfileSettings settings)
+    internal static void NormalizeLightbarSettings(ProfileSettings settings)
     {
         LightbarSettings defaults = new LightbarSettings();
         foreach (Profile profile in settings.Profiles)
@@ -188,8 +188,8 @@ public sealed class ProfileService
     }
 
     /// <summary>
-    /// Creates a copy of an existing profile (lightbar color, microphone LED mode, and
-    /// player LED layout) under a unique name derived from the source ("Name Copy",
+    /// Creates a copy of an existing profile (lightbar color, microphone LED mode, player
+    /// LED layout, trigger effects, and stick settings) under a unique name derived from the source ("Name Copy",
     /// "Name Copy 2", ...) and persists it. The copy is returned, or <c>null</c> when the
     /// source profile does not exist.
     /// </summary>
@@ -207,6 +207,9 @@ public sealed class ProfileService
             Name = GetUniqueProfileName($"{source.Name} Copy"),
             OverrideVirtualLights = source.OverrideVirtualLights,
             Lightbar = source.Lightbar.Clone(),
+            Triggers = source.Triggers.Clone(),
+            Sticks = source.Sticks.Clone(),
+            Gyro = source.Gyro.Clone(),
             MicLed =
             {
                 Mode = source.MicLed.Mode
@@ -219,6 +222,18 @@ public sealed class ProfileService
         Settings.Profiles.Add(copy);
         Save();
         return copy;
+    }
+
+    /// <summary>
+    /// Adds a profile read from a file under a name no other profile has, and persists it.
+    /// Nothing is overwritten.
+    /// </summary>
+    /// <param name="profile">The profile to add; its name is changed when it is taken.</param>
+    public void ImportProfile(Profile profile)
+    {
+        profile.Name = GetUniqueProfileName(profile.Name);
+        Settings.Profiles.Add(profile);
+        Save();
     }
 
     /// <summary>

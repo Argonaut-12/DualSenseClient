@@ -162,6 +162,32 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
     private volatile CancellationTokenSource? _cts;
 
     /// <summary>
+    /// Wakes the idle pump; set by every producer and by <see cref="Stop"/>. Never disposed, so a
+    /// late producer callback cannot fault.
+    /// </summary>
+    private readonly AutoResetEvent _wake = new AutoResetEvent(false);
+
+    /// <summary>
+    /// Longest idle wait, in case a wake-up is missed (e.g. haptics enabled by a settings change).
+    /// </summary>
+    private const int IdleWaitMs = 100;
+
+    /// <summary>
+    /// Delay after the first pump failure; doubles per failure up to <see cref="MaxRetryDelay"/>.
+    /// </summary>
+    private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Longest delay after a pump failure.
+    /// </summary>
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Whether the last block failed and the pump is waiting to retry.
+    /// </summary>
+    private volatile bool _faulted;
+
+    /// <summary>
     /// The background task running the pump loop.
     /// </summary>
     private Task? _loopTask;
@@ -477,13 +503,13 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
     private float _rumbleRightMagnitude;
 
     /// <summary>
-    /// Whether the pump is currently running.
+    /// Whether the pump is running and not backing off after a failure.
     /// </summary>
     public bool IsActive
     {
         get
         {
-            return _cts is not null;
+            return _cts is not null && !_faulted;
         }
     }
 
@@ -748,6 +774,7 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
             _rumbleLeftPhase = 0;
             _rumbleRightPhase = 0;
             CancellationTokenSource cts = new CancellationTokenSource();
+            _faulted = false;
             _cts = cts;
             _loopTask = Task.Run(() => PumpLoop(cts));
             _log.Info($"Audio forwarding started ({(bluetooth ? "bluetooth" : "usb")})");
@@ -777,6 +804,7 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
         }
 
         cts.Cancel();
+        _wake.Set();
         bool completed = true;
         try
         {
@@ -865,6 +893,22 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
             {
                 _audioRing.AppendPartial(stereo.Slice(offset));
             }
+        }
+
+        _wake.Set();
+    }
+
+    /// <summary>
+    /// Forgets the game's last output state and stops its rumble, so a forwarder that outlives
+    /// the virtual controller repeats neither.
+    /// </summary>
+    public void ForgetGameOutputState()
+    {
+        lock (_sync)
+        {
+            _gameState = null;
+            _rumbleLeftTarget = 0;
+            _rumbleRightTarget = 0;
         }
     }
 
@@ -964,6 +1008,11 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
             }
         }
 
+        if (producedBlock)
+        {
+            _wake.Set();
+        }
+
         if (producedBlock && _gameHapticsActive && Interlocked.Exchange(ref _gameHapticsAcceptedLogged, 1) == 0)
         {
             _log.Debug("Game haptics active: the pad now reproduces the game's own haptics payload");
@@ -1023,10 +1072,12 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
             long tickPeriodTicks = (long)(Stopwatch.Frequency * TickInterval.TotalSeconds);
             long nextTick = Stopwatch.GetTimestamp() + tickPeriodTicks;
             long idleSinceTicks = long.MinValue;
+            TimeSpan retryDelay = TimeSpan.Zero;
             _diagWindowStart = Stopwatch.GetTimestamp();
             while (!ct.IsCancellationRequested)
             {
                 bool wasIdle = false;
+                bool resolutionReleased = false;
                 while (!ct.IsCancellationRequested && _audioRing.Count == 0 && !HasPendingGameHaptics())
                 {
                     if (!wasIdle)
@@ -1035,7 +1086,20 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
                         idleSinceTicks = Stopwatch.GetTimestamp();
                     }
 
-                    Thread.Sleep(2);
+                    // Only once idle long enough to re-prime anyway: short gaps keep the
+                    // raised resolution, and the re-prime hides raising it again.
+                    if (!resolutionReleased && Stopwatch.GetTimestamp() - idleSinceTicks >= RePrimeIdleTicks)
+                    {
+                        TimerResolution.Release();
+                        resolutionReleased = true;
+                    }
+
+                    _wake.WaitOne(IdleWaitMs);
+                }
+
+                if (resolutionReleased)
+                {
+                    TimerResolution.AddRef();
                 }
 
                 if (ct.IsCancellationRequested)
@@ -1079,27 +1143,29 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
                     _diagLateTicks++;
                 }
 
-                lock (_sync)
-                {
-                    RefreshLaneActivationLocked();
-                    if (_outputs is not null && _outputs.ConnectionType == ConnectionType.Bluetooth && !_btStreamPrimed)
-                    {
-                        PrimeBluetoothStream();
-                        if (_btStreamPrimed)
-                        {
-                            // The capture never stops during the ~85 ms preroll, so the
-                            // ring may hold more than the steady-state cushion. Keep the
-                            // newest blocks and skip the stale head once, before real
-                            // audio starts, rather than dropping blocks mid-stream. One
-                            // extra block covers the frame the pump consumes immediately.
-                            _audioRing.TrimToNewest(TargetBlocks + 1);
-                        }
-                    }
-                }
-
                 try
                 {
+                    lock (_sync)
+                    {
+                        RefreshLaneActivationLocked();
+                        if (_outputs is not null && _outputs.ConnectionType == ConnectionType.Bluetooth && !_btStreamPrimed)
+                        {
+                            PrimeBluetoothStream();
+                            if (_btStreamPrimed)
+                            {
+                                // The capture never stops during the ~85 ms preroll, so the
+                                // ring may hold more than the steady-state cushion. Keep the
+                                // newest blocks and skip the stale head once, before real
+                                // audio starts, rather than dropping blocks mid-stream. One
+                                // extra block covers the frame the pump consumes immediately.
+                                _audioRing.TrimToNewest(TargetBlocks + 1);
+                            }
+                        }
+                    }
+
                     ProcessBlock(ct);
+                    retryDelay = TimeSpan.Zero;
+                    _faulted = false;
                 }
                 catch (OperationCanceledException)
                 {
@@ -1107,8 +1173,24 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
                 }
                 catch (Exception ex)
                 {
-                    _log.Error($"Audio forwarding pump failed ({_outputs?.ConnectionType.ToString() ?? "unknown transport"})", ex);
-                    break;
+                    string message = $"Audio forwarding pump failed ({_outputs?.ConnectionType.ToString() ?? "unknown transport"}); retrying";
+                    if (retryDelay == TimeSpan.Zero)
+                    {
+                        _log.Error(message, ex);
+                        retryDelay = FirstRetryDelay;
+                    }
+                    else
+                    {
+                        _log.Debug(message, ex);
+                        retryDelay = retryDelay * 2 < MaxRetryDelay ? retryDelay * 2 : MaxRetryDelay;
+                    }
+
+                    _faulted = true;
+                    DropQueuedAudio();
+                    // Returns early when Stop cancels.
+                    ct.WaitHandle.WaitOne(retryDelay);
+                    nextTick = Stopwatch.GetTimestamp();
+                    continue;
                 }
 
                 long tickFinished = Stopwatch.GetTimestamp();
@@ -1162,6 +1244,23 @@ public sealed class DualSenseAudioForwarder : IAudioPcmSink, IDisposable
         }
 
         _log.Debug("Pump loop ended");
+    }
+
+    /// <summary>
+    /// Marks the Bluetooth stream unprimed and drops the buffered audio after a failed block.
+    /// </summary>
+    private void DropQueuedAudio()
+    {
+        lock (_sync)
+        {
+            lock (_feedSync)
+            {
+                _audioRing.Clear();
+            }
+
+            _btStreamPrimed = false;
+            _doubleFramePending = false;
+        }
     }
 
     /// <summary>

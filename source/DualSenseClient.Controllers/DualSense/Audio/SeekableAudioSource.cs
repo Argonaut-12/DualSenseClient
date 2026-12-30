@@ -41,7 +41,12 @@ public sealed class SeekableAudioSource : IDisposable
     /// <summary>
     /// The FFmpeg-backed decoder provider that yields 48 kHz stereo float samples.
     /// </summary>
-    private readonly StreamDataProvider _provider;
+    private readonly StreamDataProvider? _provider;
+
+    /// <summary>
+    /// In-memory 48 kHz stereo samples read instead of a file, or <c>null</c>.
+    /// </summary>
+    private readonly float[]? _memory;
 
     /// <summary>
     /// The full path of the file being decoded.
@@ -165,11 +170,34 @@ public sealed class SeekableAudioSource : IDisposable
     }
 
     /// <summary>
+    /// Presents samples already in memory.
+    /// </summary>
+    /// <param name="samples">Interleaved 48 kHz stereo floats; not copied.</param>
+    /// <param name="name">The name used in logs.</param>
+    public SeekableAudioSource(float[] samples, string name)
+    {
+        _memory = samples;
+        _fileName = name;
+        _sourceChannels = TargetChannels;
+        _source = [];
+        Duration = TimeSpan.FromSeconds((double)(samples.Length / TargetChannels) / TargetSampleRate);
+    }
+
+    /// <summary>
     /// Reads up to <paramref name="count"/> interleaved 48 kHz stereo floats. Returns the
     /// number of floats written, which is zero once the file has been fully consumed.
     /// </summary>
     public int Read(float[] buffer, int offset, int count)
     {
+        if (_memory is not null)
+        {
+            int position = (int)_outputFrames * TargetChannels;
+            int available = Math.Max(0, Math.Min(count / TargetChannels * TargetChannels, _memory.Length - position));
+            Array.Copy(_memory, position, buffer, offset, available);
+            _outputFrames += available / TargetChannels;
+            return available;
+        }
+
         int outputFrames = count / TargetChannels;
         int produced = 0;
 
@@ -216,6 +244,12 @@ public sealed class SeekableAudioSource : IDisposable
     /// <param name="time">Target playback position.</param>
     public void Seek(TimeSpan time)
     {
+        if (_provider is null)
+        {
+            _outputFrames = Math.Clamp((long)(time.TotalSeconds * TargetSampleRate), 0L, _memory!.Length / TargetChannels);
+            return;
+        }
+
         long targetSourceFrame = (long)(time.TotalSeconds * _provider.SampleRate);
         int sampleOffset = (int)Math.Clamp(targetSourceFrame * _sourceChannels, 0L, (long)_provider.Length);
         _provider.Seek(sampleOffset);
@@ -227,7 +261,7 @@ public sealed class SeekableAudioSource : IDisposable
     }
 
     /// <inheritdoc/>
-    public void Dispose() => _provider.Dispose();
+    public void Dispose() => _provider?.Dispose();
 
     /// <summary>
     /// Reads another chunk of decoded source frames into <see cref="_source"/>, or marks
@@ -240,7 +274,7 @@ public sealed class SeekableAudioSource : IDisposable
         {
             EnsureCapacity(_sourceValidFrames + framesToRead);
             int want = framesToRead * _sourceChannels;
-            int got = _provider.ReadBytes(_source.AsSpan(_sourceValidFrames * _sourceChannels, want));
+            int got = _provider!.ReadBytes(_source.AsSpan(_sourceValidFrames * _sourceChannels, want));
             if (got <= 0)
             {
                 _endReached = true;

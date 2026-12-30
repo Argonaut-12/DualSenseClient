@@ -43,6 +43,17 @@ public interface IControllerDevice : IDisposable
     int PollingRateHz { get; }
 
     /// <summary>
+    /// Report gaps and losses over the last few seconds, or null when not measured.
+    /// </summary>
+    ConnectionQuality? ConnectionQuality
+    {
+        get
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Reads an input report from the controller.
     /// </summary>
     /// <returns>The number of bytes read.</returns>
@@ -168,13 +179,29 @@ public abstract class ControllerDevice(IHidDevice device, IHidDeviceInfo info) :
     }
 
     /// <summary>
+    /// Gap and loss measurement, fed by the device's read thread.
+    /// </summary>
+    private readonly ConnectionQualityTracker _quality = new ConnectionQualityTracker();
+
+    /// <inheritdoc/>
+    public ConnectionQuality? ConnectionQuality
+    {
+        get
+        {
+            return _quality.Current;
+        }
+    }
+
+    /// <summary>
     /// Counts a received input report and recomputes the polling rate once per
     /// measurement window. Derived classes call this from their read loop for each
     /// parsed input report.
     /// </summary>
-    protected void TrackPollingRate()
+    /// <param name="sequence">The report's rolling counter where it counts every report, otherwise null.</param>
+    protected void TrackPollingRate(byte? sequence = null)
     {
         long now = Stopwatch.GetTimestamp();
+        _quality.Report(now, sequence);
         _pollingRateWindowReports++;
         double elapsedMs = (now - _pollingRateWindowStart) * 1000.0 / Stopwatch.Frequency;
         if (elapsedMs < PollingRateWindowMs)

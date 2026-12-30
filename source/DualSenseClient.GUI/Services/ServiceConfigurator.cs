@@ -45,6 +45,7 @@ public abstract class ServiceConfigurator
         services.AddSingleton<ProfileService>();
         services.AddSingleton<ControllerInfoService>();
         services.AddSingleton<SpecialActionService>();
+        services.AddSingleton<HapticPatternService>();
         services.AddSingleton<AutoProfileService>();
         services.AddSingleton<IProfileActivation, ProfileActivation>();
 
@@ -53,6 +54,7 @@ public abstract class ServiceConfigurator
         services.AddSingleton<IDongleFirmwareDialogService, DongleFirmwareDialogService>();
         services.AddSingleton<INotificationPopupService, NotificationPopupService>();
         services.AddSingleton<ThemeService>();
+        services.AddSingleton<StartupService>();
         services.AddSingleton<NavigationService>();
         services.AddSingleton<TrayIconService>();
         services.AddSingleton<SpecialActionCoordinator>();
@@ -104,6 +106,8 @@ public abstract class ServiceConfigurator
         {
             services.AddSingleton<IControllerHidingService, HidHideService>();
         }
+
+        services.AddSingleton<HiddenControllerService>();
 
         // Platform
         services.AddSingleton<IForegroundAppProvider, WindowsForegroundAppProvider>();

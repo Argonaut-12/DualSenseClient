@@ -78,6 +78,35 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     private readonly Lock _outputSync = new Lock();
 
     /// <summary>
+    /// Decides which adaptive trigger effect every outgoing output state carries.
+    /// </summary>
+    private readonly Lock _stickSync = new Lock();
+
+    private ProfileStickSettings _profileSticks = new ProfileStickSettings();
+
+    private StickCalibrationSettings? _stickCalibration;
+
+    private volatile StickAdjustment _stickAdjustment = StickAdjustment.None;
+
+    /// <summary>
+    /// Gyro settings of the active profile. Guarded by <see cref="_stickSync"/>.
+    /// </summary>
+    private GyroSettings _profileGyro = new GyroSettings();
+
+    /// <summary>
+    /// Built from <see cref="_profileGyro"/> and the motion calibration.
+    /// </summary>
+    private volatile GyroAiming _gyroAiming = GyroAiming.None;
+
+    private readonly TriggerAuthority _triggers = new TriggerAuthority();
+
+    /// <summary>
+    /// Set by <see cref="Dispose"/> so that no later override can switch an effect back on.
+    /// Guarded by <see cref="_outputSync"/>.
+    /// </summary>
+    private bool _triggerOverridesClosed;
+
+    /// <summary>
     /// Guards against starting the input read loop more than once.
     /// </summary>
     private int _readLoopStarted;
@@ -98,6 +127,57 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     /// Whether <see cref="_lastBluetoothPayload"/> holds a successfully sent payload.
     /// </summary>
     private bool _hasLastBluetoothPayload;
+
+    /// <summary>
+    /// Output fields the standalone report owns: the byte holding the valid flag, the flag, and
+    /// the field's offset and length in <see cref="SetStateData"/>. Audio, microphone and rumble
+    /// fields are left out: the audio lane owns those while it is open.
+    /// </summary>
+    private static readonly (int FlagByte, ValidFlags Flag, int Offset, int Length)[] StandaloneOutputFields =
+    [
+        (0, ValidFlags.AllowRightTriggerFfb, 10, 11),
+        (0, ValidFlags.AllowLeftTriggerFfb, 21, 11),
+        (1, ValidFlags.AllowMuteLight, 8, 1),
+        (1, ValidFlags.AllowLedColor, 44, 3),
+        (1, ValidFlags.AllowPlayerIndicators, 43, 1),
+        (1, ValidFlags.AllowHapticLpf, 39, 1),
+        (1, ValidFlags.AllowMotorPowerLevel, 36, 1),
+        (38, ValidFlags.AllowBrightnessChange, 42, 1),
+        (38, ValidFlags.AllowColorFadeAnim, 41, 1)
+    ];
+
+    /// <summary>
+    /// First delay between calibration requests while the controller stays in simple Bluetooth
+    /// mode; doubles up to <see cref="MaxSimpleModeRetryDelay"/>.
+    /// </summary>
+    private static readonly TimeSpan FirstSimpleModeRetryDelay = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Longest delay between calibration requests.
+    /// </summary>
+    private static readonly TimeSpan MaxSimpleModeRetryDelay = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Delay before the next calibration request; zero outside a simple-mode episode.
+    /// Read thread only.
+    /// </summary>
+    private TimeSpan _simpleModeRetryDelay;
+
+    /// <summary>
+    /// <see cref="Clock"/> timestamp of the last calibration request. Read thread only.
+    /// </summary>
+    private long _simpleModeRequestedAt;
+
+    /// <summary>
+    /// <see cref="Clock"/> timestamp of the last dropped-report warning, or null before the
+    /// first. Read thread only.
+    /// </summary>
+    private long? _droppedReportLoggedAt;
+
+    /// <summary>
+    /// Dropped reports not logged since the last warning. Read thread only.
+    /// </summary>
+    private int _droppedReportsSuppressed;
 
     /// <summary>
     /// Builds the Bluetooth-only audio (<c>0x35</c>) and haptics (<c>0x32</c>) reports.
@@ -231,6 +311,22 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     /// Last raw battery byte, or -1 before the first input report.
     /// </summary>
     private volatile int _batteryRaw = -1;
+
+    /// <summary>
+    /// Minimum time between two logged subscriber failures of the same event.
+    /// </summary>
+    private const long SubscriberFailureLogIntervalMs = 5000;
+
+    /// <summary>
+    /// Per event name: when a subscriber failure was last logged and how many followed unlogged.
+    /// </summary>
+    private readonly Dictionary<string, (long LoggedAt, int Suppressed)> _subscriberFailures =
+        new Dictionary<string, (long LoggedAt, int Suppressed)>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Clock behind the retry and log intervals of the read thread; replaced by tests.
+    /// </summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>
     /// 1 once <see cref="Dispose"/> has run, guarding against double disposal.
@@ -507,12 +603,16 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         HapticLowPassFilterEnabled = settings.HapticLowPassFilter;
         _vibrationSettingsApplied = true;
 
+        // Fields whose write failed, or that the audio lane has not carried yet, are sent again.
+        int pending = Volatile.Read(ref _pendingVibrationStateMask);
         bool applyMotorPower = firstApplication
+                               || (pending & PendingMotorPowerLevel) != 0
                                || motorPowerWasEnabled != MotorPowerLevelEnabled
                                || (MotorPowerLevelEnabled
                                    && (previousRumblePowerReduction != RumblePowerReduction
                                        || previousTriggerPowerReduction != TriggerPowerReduction));
         bool applyHapticLowPassFilter = firstApplication
+                                        || (pending & PendingHapticLowPassFilter) != 0
                                         || hapticLowPassFilterWasEnabled != HapticLowPassFilterEnabled;
         if (applyMotorPower || applyHapticLowPassFilter)
         {
@@ -562,6 +662,7 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         }
 
         Interlocked.Or(ref _pendingVibrationStateMask, pendingMask);
+        bool written = false;
         try
         {
             SendOutputState(new SetStateData
@@ -570,6 +671,7 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
                 MotorPowerReduction = motorPower,
                 HapticLowPassFilter = hapticLowPassFilter
             });
+            written = true;
         }
         catch (HidException ex)
         {
@@ -578,7 +680,7 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
 
         // A standalone report is accepted only while no audio source owns the lane.
         // Otherwise the forwarder must carry the same fields in its next 0x36 report.
-        if (_audioLane.ActivePriority is null)
+        if (written && _audioLane.ActivePriority is null)
         {
             ClearPendingVibrationState(pendingMask);
         }
@@ -920,6 +1022,7 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         PairingInfo = FeatureReader.ReadPairingInfo(this);
         FirmwareInfo = FeatureReader.ReadFirmwareInfo(this);
         CalibrationInfo = FeatureReader.ReadCalibration(this);
+        CombineGyro();
 
         _lighting = new LightingAuthority(this);
         _audioLane = new ControllerAudioLane(this);
@@ -1043,6 +1146,51 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     }
 
     /// <summary>
+    /// Raises an input event one subscriber at a time, so that a throwing subscriber neither
+    /// ends the read loop (where it would pass for a lost link) nor starves the others.
+    /// </summary>
+    /// <typeparam name="TArgs">The event argument type.</typeparam>
+    /// <param name="handlers">The event's subscribers.</param>
+    /// <param name="args">The event arguments.</param>
+    /// <param name="eventName">The event name used in the log.</param>
+    private void RaiseSafely<TArgs>(EventHandler<TArgs> handlers, TArgs args, string eventName)
+    {
+        // Enumerating does not allocate; this runs for every input report.
+        foreach (EventHandler<TArgs> handler in Delegate.EnumerateInvocationList(handlers))
+        {
+            try
+            {
+                handler(this, args);
+            }
+            catch (Exception ex)
+            {
+                LogSubscriberFailure(eventName, ex);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Logs a subscriber failure at most once per event and interval, counting the rest.
+    /// Only the read thread raises input events, so the state needs no lock.
+    /// </summary>
+    /// <param name="eventName">The event whose subscriber failed.</param>
+    /// <param name="exception">The failure.</param>
+    private void LogSubscriberFailure(string eventName, Exception exception)
+    {
+        long now = Environment.TickCount64;
+        bool loggedBefore = _subscriberFailures.TryGetValue(eventName, out (long LoggedAt, int Suppressed) state);
+        if (loggedBefore && now - state.LoggedAt < SubscriberFailureLogIntervalMs)
+        {
+            _subscriberFailures[eventName] = (state.LoggedAt, state.Suppressed + 1);
+            return;
+        }
+
+        _subscriberFailures[eventName] = (now, 0);
+        string suppressed = state.Suppressed > 0 ? $"; {state.Suppressed} similar failure(s) suppressed" : string.Empty;
+        _log.Error($"A {eventName} subscriber failed for {Info.ProductName}{suppressed}", exception);
+    }
+
+    /// <summary>
     /// Raises <see cref="LinkLost"/> without letting a failing handler interrupt the read loop.
     /// </summary>
     private void RaiseLinkLost()
@@ -1073,12 +1221,6 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
             switch (reportId)
             {
                 case 0x31:
-                    if (bytesRead < 2 + 63)
-                    {
-                        _log.Warning($"{Info.ProductName}: dropping truncated Bluetooth input report: {bytesRead} byte(s), expected at least {2 + 63}");
-                        return;
-                    }
-
                     // A 0x31 packet carries either controller state (HasHID, bit 0) or a
                     // microphone frame (HasMic, bit 1). Microphone packets are validated
                     // and forwarded to MicrophoneFrameReceived; they never update state.
@@ -1091,9 +1233,9 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
                     // The full Bluetooth report is CRC-signed over the HIDP 0xA1 header
                     // and report bytes 0-73; reject a corrupt report instead of feeding
                     // stale or mangled state to the application.
-                    if (bytesRead >= 78 && !HasValidBluetoothInputCrc(data))
+                    if (bytesRead < 78 || !HasValidBluetoothInputCrc(data))
                     {
-                        _log.Warning($"{Info.ProductName}: dropping Bluetooth input report with an invalid CRC ({bytesRead} byte(s))");
+                        LogDroppedInputReport(bytesRead);
                         return;
                     }
 
@@ -1104,11 +1246,12 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
                         return;
                     }
 
+                    // A full state report ends any simple-mode episode.
+                    _simpleModeRetryDelay = TimeSpan.Zero;
                     offset = 2;
                     break;
                 case 0x01:
-                    _log.Warning(
-                        $"{Info.ProductName}: controller is in simple Bluetooth mode; input is ignored until feature report 0x05 moves it to the full 0x31 report");
+                    RequestFullReportMode();
                     return;
                 default:
                     _log.Warning($"{Info.ProductName}: unknown Bluetooth report ID 0x{reportId:X2} ({bytesRead} byte(s))");
@@ -1143,8 +1286,65 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         _previousInputReport = report;
         InputReport = report;
         _batteryRaw = report.Battery.Raw;
-        TrackPollingRate();
-        InputReportReceived?.Invoke(this, report);
+        // Only USB counts every report: over Bluetooth the counter byte is reported as constant.
+        TrackPollingRate(ConnectionType == ConnectionType.Usb ? report.Input.SequenceNumber : null);
+        if (InputReportReceived is { } inputReportReceived)
+        {
+            RaiseSafely(inputReportReceived, report, nameof(InputReportReceived));
+        }
+    }
+
+    /// <summary>
+    /// Asks for calibration again while the controller sends the minimal 0x01 report: that
+    /// feature GET is what moves it to the full 0x31 report. Runs on the read thread without
+    /// holding a lock; the HID layer keeps the handle open until the call returns.
+    /// </summary>
+    private void RequestFullReportMode()
+    {
+        bool first = _simpleModeRetryDelay == TimeSpan.Zero;
+        if (IsDisposed || (!first && Clock.GetElapsedTime(_simpleModeRequestedAt) < _simpleModeRetryDelay))
+        {
+            return;
+        }
+
+        string message =
+            $"{Info.ProductName}: controller is in simple Bluetooth mode; input is ignored until feature report 0x05 moves it to the full 0x31 report";
+        if (first)
+        {
+            _log.Warning(message);
+            _simpleModeRetryDelay = FirstSimpleModeRetryDelay;
+        }
+        else
+        {
+            _log.Debug(message);
+            _simpleModeRetryDelay = _simpleModeRetryDelay * 2 < MaxSimpleModeRetryDelay
+                ? _simpleModeRetryDelay * 2
+                : MaxSimpleModeRetryDelay;
+        }
+
+        // Stamped before the call, so a slow request does not stretch the schedule.
+        _simpleModeRequestedAt = Clock.GetTimestamp();
+        CalibrationInfo = FeatureReader.ReadCalibration(this, !first) ?? CalibrationInfo;
+        CombineGyro();
+    }
+
+    /// <summary>
+    /// Warns about a dropped Bluetooth state report at most once per interval, counting the rest.
+    /// </summary>
+    /// <param name="bytesRead">Length of the dropped report.</param>
+    private void LogDroppedInputReport(int bytesRead)
+    {
+        if (_droppedReportLoggedAt is { } loggedAt
+            && Clock.GetElapsedTime(loggedAt) < TimeSpan.FromMilliseconds(SubscriberFailureLogIntervalMs))
+        {
+            _droppedReportsSuppressed++;
+            return;
+        }
+
+        _droppedReportLoggedAt = Clock.GetTimestamp();
+        _log.Warning(
+            $"{Info.ProductName}: dropping Bluetooth input report that is truncated or has an invalid CRC ({bytesRead} byte(s), {_droppedReportsSuppressed} more suppressed)");
+        _droppedReportsSuppressed = 0;
     }
 
     /// <summary>
@@ -1201,7 +1401,19 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
 
         byte[] frame = new byte[payloadLength];
         Array.Copy(data, 3, frame, 0, payloadLength);
-        handler(frame);
+
+        // Same per-subscriber isolation as RaiseSafely, for the one event that is an Action.
+        foreach (Action<byte[]> subscriber in Delegate.EnumerateInvocationList(handler))
+        {
+            try
+            {
+                subscriber(frame);
+            }
+            catch (Exception ex)
+            {
+                LogSubscriberFailure(nameof(MicrophoneFrameReceived), ex);
+            }
+        }
     }
 
     /// <summary>
@@ -1311,7 +1523,15 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     /// bandwidth.
     /// </summary>
     /// <param name="payload">The output state to send.</param>
-    public void SendOutputState(SetStateData payload)
+    public void SendOutputState(SetStateData payload) => SendOutputState(payload, true);
+
+    /// <summary>
+    /// <see cref="SendOutputState(SetStateData)"/>, optionally for a state whose triggers are
+    /// already resolved.
+    /// </summary>
+    /// <param name="payload">The output state to send.</param>
+    /// <param name="resolveTriggers">Whether the trigger owners still have to be applied.</param>
+    private void SendOutputState(SetStateData payload, bool resolveTriggers)
     {
         if (IsDisposed || IsLinkLost)
         {
@@ -1360,6 +1580,13 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
 
         lock (_outputSync)
         {
+            // Under the send lock, so a report never carries an owner state older than one
+            // already written.
+            if (resolveTriggers)
+            {
+                payload = _triggers.Resolve(payload);
+            }
+
             bool bluetooth = ConnectionType == ConnectionType.Bluetooth;
             if (!bluetooth || !IsDuplicateBluetoothPayload(payload))
             {
@@ -1406,12 +1633,114 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     }
 
     /// <summary>
-    /// Applies the given profile (lightbar color, microphone LED mode, and player LEDs)
-    /// to the controller immediately.
+    /// Forgets the last standalone payload when an audio report's state block overwrote one of
+    /// its fields, so that sending it again is not skipped. Caller must hold
+    /// <see cref="_outputSync"/>.
+    /// </summary>
+    /// <param name="sent">The state block that was written.</param>
+    private void ForgetOverwrittenBluetoothPayload(ReadOnlySpan<byte> sent)
+    {
+        if (!_hasLastBluetoothPayload)
+        {
+            return;
+        }
+
+        ReadOnlySpan<byte> last = _lastBluetoothPayload;
+        if (((ValidFlags)sent[1] & ValidFlags.ResetLights) != 0
+            && ((ValidFlags)last[1] & (ValidFlags.AllowLedColor | ValidFlags.AllowPlayerIndicators)) != 0)
+        {
+            _hasLastBluetoothPayload = false;
+            return;
+        }
+
+        foreach ((int flagByte, ValidFlags flag, int offset, int length) in StandaloneOutputFields)
+        {
+            if ((sent[flagByte] & last[flagByte] & (byte)flag) != 0
+                && !sent.Slice(offset, length).SequenceEqual(last.Slice(offset, length)))
+            {
+                _hasLastBluetoothPayload = false;
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The stick adjustment for the virtual controller, combined from the active profile and
+    /// this controller's calibration. Input reports of this device stay raw.
+    /// </summary>
+    public StickAdjustment StickAdjustment
+    {
+        get
+        {
+            return _stickAdjustment;
+        }
+    }
+
+    /// <summary>
+    /// Gyro aiming of the active profile for the virtual controller.
+    /// </summary>
+    public GyroAiming GyroAiming
+    {
+        get
+        {
+            return _gyroAiming;
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the gyro aiming from the profile and the calibration as they are now.
+    /// </summary>
+    private void CombineGyro()
+    {
+        lock (_stickSync)
+        {
+            _gyroAiming = _profileGyro.Mode == GyroAimingMode.Off
+                ? GyroAiming.None
+                : new GyroAiming(_profileGyro, CalibrationInfo);
+        }
+    }
+
+    /// <summary>
+    /// Sets this controller's stick calibration. Writes nothing to the controller.
+    /// </summary>
+    /// <param name="calibration">The stored calibration, or null for none.</param>
+    public void ApplyStickCalibration(StickCalibrationSettings? calibration)
+    {
+        if ((calibration is { Left: { } left } && !StickSideAdjustment.IsPlausible(left))
+            || (calibration is { Right: { } right } && !StickSideAdjustment.IsPlausible(right)))
+        {
+            _log.Warning($"Ignoring an implausible stick calibration of {Info.ProductName}");
+        }
+
+        lock (_stickSync)
+        {
+            _stickCalibration = calibration;
+            CombineSticks();
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the stick adjustment. Caller must hold <see cref="_stickSync"/>.
+    /// </summary>
+    private void CombineSticks() => _stickAdjustment = new StickAdjustment(
+        new StickSideAdjustment(_profileSticks.Left.Deadzone, _profileSticks.Left.Sensitivity, _stickCalibration?.Left),
+        new StickSideAdjustment(_profileSticks.Right.Deadzone, _profileSticks.Right.Sensitivity, _stickCalibration?.Right));
+
+    /// <summary>
+    /// Applies the given profile (lightbar color, microphone LED mode, player LEDs, and
+    /// adaptive trigger effects) to the controller immediately.
     /// </summary>
     /// <param name="profile">The profile to apply.</param>
     public void ApplyProfile(Profile profile)
     {
+        lock (_stickSync)
+        {
+            _profileSticks = profile.Sticks.Clone();
+            CombineSticks();
+            _profileGyro = profile.Gyro.Clone();
+            CombineGyro();
+        }
+
         LightbarSettings lightbar = profile.Lightbar.Clone();
         (byte baseRed, byte baseGreen, byte baseBlue) =
             LightbarEffectEvaluator.ApplyBrightness(lightbar.Red, lightbar.Green, lightbar.Blue, lightbar.Brightness);
@@ -1440,6 +1769,10 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         {
             _log.Error($"Failed to apply profile '{profile.Name}' to {Info.ProductName}", ex);
         }
+
+        ProfileTriggerSettings triggers = profile.Triggers;
+        UpdateTriggers(TriggerOwner.Profile, TriggerEffectBuilder.FromSettings(triggers.Left),
+            TriggerEffectBuilder.FromSettings(triggers.Right), triggers.OverrideGame);
     }
 
     /// <summary>
@@ -1664,11 +1997,60 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     }
 
     /// <summary>
+    /// Lets an owner take over the adaptive triggers, or release them, and sends the result. A
+    /// null side stays with the lower owners and the game; both null releases the owner.
+    /// </summary>
+    /// <param name="owner">The owner.</param>
+    /// <param name="left">Effect block for the L2 (left) trigger, or null.</param>
+    /// <param name="right">Effect block for the R2 (right) trigger, or null.</param>
+    public void SetTriggerOverride(TriggerOwner owner, TriggerEffectBlock? left, TriggerEffectBlock? right)
+        => UpdateTriggers(owner, left, right, false);
+
+    /// <summary>
+    /// Submits an owner's trigger effects and writes the sides concerned.
+    /// </summary>
+    private void UpdateTriggers(TriggerOwner owner, TriggerEffectBlock? left, TriggerEffectBlock? right, bool overrideGame)
+    {
+        HidException? failure = null;
+
+        // Both locks, in the order the audio path takes them: no report built with the old
+        // owners can be written after the update.
+        lock (_audioWriteLock)
+        {
+            lock (_outputSync)
+            {
+                ValidFlags sides = _triggerOverridesClosed ? ValidFlags.None
+                    : owner == TriggerOwner.Profile ? _triggers.SubmitProfile(left, right, overrideGame)
+                    : _triggers.Submit(owner, left, right);
+                if (sides == ValidFlags.None)
+                {
+                    return;
+                }
+
+                try
+                {
+                    SendOutputState(_triggers.CreateUpdate(sides), false);
+                }
+                catch (HidException ex)
+                {
+                    failure = ex;
+                }
+            }
+        }
+
+        if (failure is not null)
+        {
+            _log.Error($"Failed to set trigger effects on {Info.ProductName}", failure);
+        }
+    }
+
+    /// <summary>
     /// Turns off the rumble motors and clears the adaptive trigger effects.
     /// </summary>
     public void ResetOutputs()
     {
         SetManualVibration(0, 0);
+        _triggers.Submit(TriggerOwner.Manual, null, null);
         SetTriggerEffects(TriggerEffectBuilder.Off(), TriggerEffectBuilder.Off());
     }
 
@@ -1953,9 +2335,11 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         int pendingMask = Volatile.Read(ref _pendingVibrationStateMask);
         state = ApplyVibrationOverrides(state, pendingMask);
         state = NormalizeMicrophoneState(state);
+        bool sent;
         lock (_audioWriteLock)
         {
-            TrySendAudioReport(_bluetoothAudioReports.BuildInitPrime(state));
+            state = _triggers.Resolve(state);
+            sent = TrySendAudioReport(_bluetoothAudioReports.BuildInitPrime(state), state.AsSpan());
 
             // The prime resets the controller's audio session, including the microphone
             // gate, so re-open the gate immediately after the prime.
@@ -1965,7 +2349,10 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
             }
         }
 
-        ClearPendingVibrationState(pendingMask);
+        if (sent)
+        {
+            ClearPendingVibrationState(pendingMask);
+        }
     }
 
     /// <summary>
@@ -1998,12 +2385,17 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         int pendingMask = Volatile.Read(ref _pendingVibrationStateMask);
         state = ApplyVibrationOverrides(state, pendingMask);
         state = NormalizeMicrophoneState(state);
+        bool sent;
         lock (_audioWriteLock)
         {
-            TrySendAudioReport(_bluetoothAudioReports.BuildCombinedReport(state, opusFrame, hapticsPcm, route));
+            state = _triggers.Resolve(state);
+            sent = TrySendAudioReport(_bluetoothAudioReports.BuildCombinedReport(state, opusFrame, hapticsPcm, route), state.AsSpan());
         }
 
-        ClearPendingVibrationState(pendingMask);
+        if (sent)
+        {
+            ClearPendingVibrationState(pendingMask);
+        }
     }
 
     /// <summary>
@@ -2084,11 +2476,14 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
     /// Writes an audio/haptics report, logging rather than throwing on HID failures so a
     /// dropped link stops the stream instead of crashing the writer thread.
     /// </summary>
-    private void TrySendAudioReport(byte[] report)
+    /// <param name="report">The report to write.</param>
+    /// <param name="sentState">The state block the report carries, or empty when it has none.</param>
+    /// <returns><c>true</c> when the report was written.</returns>
+    private bool TrySendAudioReport(byte[] report, ReadOnlySpan<byte> sentState = default)
     {
         if (IsDisposed || IsLinkLost)
         {
-            return;
+            return false;
         }
 
         try
@@ -2103,11 +2498,18 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
             lock (_outputSync)
             {
                 SendOutput(report, 0, report.Length);
+                if (!sentState.IsEmpty)
+                {
+                    ForgetOverwrittenBluetoothPayload(sentState);
+                }
             }
+
+            return true;
         }
         catch (HidException ex)
         {
             _log.Error($"Failed to send audio report 0x{report[0]:X2} to {Info.ProductName}", ex);
+            return false;
         }
     }
 
@@ -2149,55 +2551,84 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         if (prev.Input.LeftStickX != cur.Input.LeftStickX || prev.Input.LeftStickY != cur.Input.LeftStickY)
         {
             _log.Trace($"Left stick moved to ({cur.Input.LeftStickX}, {cur.Input.LeftStickY})");
-            StickMoved?.Invoke(this,
-                new StickEventArgs(StickType.Left, cur.Input.LeftStickX, cur.Input.LeftStickY, prev.Input.LeftStickX, prev.Input.LeftStickY));
+            if (StickMoved is { } stickMoved)
+            {
+                RaiseSafely(stickMoved,
+                    new StickEventArgs(StickType.Left, cur.Input.LeftStickX, cur.Input.LeftStickY, prev.Input.LeftStickX, prev.Input.LeftStickY),
+                    nameof(StickMoved));
+            }
         }
 
         if (prev.Input.RightStickX != cur.Input.RightStickX || prev.Input.RightStickY != cur.Input.RightStickY)
         {
             _log.Trace($"Right stick moved to ({cur.Input.RightStickX}, {cur.Input.RightStickY})");
-            StickMoved?.Invoke(this,
-                new StickEventArgs(StickType.Right, cur.Input.RightStickX, cur.Input.RightStickY, prev.Input.RightStickX, prev.Input.RightStickY));
+            if (StickMoved is { } stickMoved)
+            {
+                RaiseSafely(stickMoved,
+                    new StickEventArgs(StickType.Right, cur.Input.RightStickX, cur.Input.RightStickY, prev.Input.RightStickX, prev.Input.RightStickY),
+                    nameof(StickMoved));
+            }
         }
 
         // Trigger movement
         if (prev.Input.L2 != cur.Input.L2)
         {
             _log.Trace($"L2 trigger moved to {cur.Input.L2}");
-            TriggerMoved?.Invoke(this, new TriggerEventArgs(TriggerType.L2, cur.Input.L2, prev.Input.L2));
+            if (TriggerMoved is { } triggerMoved)
+            {
+                RaiseSafely(triggerMoved, new TriggerEventArgs(TriggerType.L2, cur.Input.L2, prev.Input.L2), nameof(TriggerMoved));
+            }
         }
 
         if (prev.Input.R2 != cur.Input.R2)
         {
             _log.Trace($"R2 trigger moved to {cur.Input.R2}");
-            TriggerMoved?.Invoke(this, new TriggerEventArgs(TriggerType.R2, cur.Input.R2, prev.Input.R2));
+            if (TriggerMoved is { } triggerMoved)
+            {
+                RaiseSafely(triggerMoved, new TriggerEventArgs(TriggerType.R2, cur.Input.R2, prev.Input.R2), nameof(TriggerMoved));
+            }
         }
 
         // Full-state events (invoke on any change)
         if (prev.Battery != cur.Battery)
         {
             _log.Trace($"Battery changed from {prev.Battery.DisplayPercentage}% to {cur.Battery.DisplayPercentage}% (power state: {cur.Battery.PowerState})");
-            BatteryStateChanged?.Invoke(this, new BatteryStateEventArgs(cur.Battery, prev.Battery));
+            if (BatteryStateChanged is { } batteryStateChanged)
+            {
+                RaiseSafely(batteryStateChanged, new BatteryStateEventArgs(cur.Battery, prev.Battery), nameof(BatteryStateChanged));
+            }
         }
 
         if (prev.Connection != cur.Connection)
         {
-            ConnectionStatusChanged?.Invoke(this, new ConnectionStatusEventArgs(cur.Connection, prev.Connection));
+            if (ConnectionStatusChanged is { } connectionStatusChanged)
+            {
+                RaiseSafely(connectionStatusChanged, new ConnectionStatusEventArgs(cur.Connection, prev.Connection), nameof(ConnectionStatusChanged));
+            }
         }
 
         if (prev.Input != cur.Input)
         {
-            InputStateChanged?.Invoke(this, new InputStateEventArgs(cur.Input, prev.Input));
+            if (InputStateChanged is { } inputStateChanged)
+            {
+                RaiseSafely(inputStateChanged, new InputStateEventArgs(cur.Input, prev.Input), nameof(InputStateChanged));
+            }
         }
 
         if (prev.Motion != cur.Motion)
         {
-            MotionChanged?.Invoke(this, new MotionEventArgs(cur.Motion, prev.Motion));
+            if (MotionChanged is { } motionChanged)
+            {
+                RaiseSafely(motionChanged, new MotionEventArgs(cur.Motion, prev.Motion), nameof(MotionChanged));
+            }
         }
 
         if (prev.Touchpad != cur.Touchpad)
         {
-            TouchpadChanged?.Invoke(this, new TouchpadEventArgs(cur.Touchpad, prev.Touchpad));
+            if (TouchpadChanged is { } touchpadChanged)
+            {
+                RaiseSafely(touchpadChanged, new TouchpadEventArgs(cur.Touchpad, prev.Touchpad), nameof(TouchpadChanged));
+            }
         }
     }
 
@@ -2217,12 +2648,18 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
         if (isPressed)
         {
             _log.Trace($"{button} pressed");
-            ButtonPressed?.Invoke(this, new ButtonEventArgs(button));
+            if (ButtonPressed is { } buttonPressed)
+            {
+                RaiseSafely(buttonPressed, new ButtonEventArgs(button), nameof(ButtonPressed));
+            }
         }
         else
         {
             _log.Trace($"{button} released");
-            ButtonReleased?.Invoke(this, new ButtonEventArgs(button));
+            if (ButtonReleased is { } buttonReleased)
+            {
+                RaiseSafely(buttonReleased, new ButtonEventArgs(button), nameof(ButtonReleased));
+            }
         }
     }
 
@@ -2234,17 +2671,39 @@ public class DualSenseDevice : ControllerDevice, ILightSink, IControllerAudioSin
             return;
         }
 
-        // SetVibration is guarded by IsDisposed, so switch the motors off before
-        // claiming disposal. A link already gone makes this a no-op.
+        // SendOutputState is guarded by IsDisposed, so switch the motors and trigger
+        // effects off before claiming disposal. A link already gone makes this a no-op.
         try
         {
-            SetVibration(0, 0);
+            // Cleared first, otherwise the manual rumble would override the zeroed motors.
+            Volatile.Write(ref _manualRumble, -1);
+
+            SetStateData payload = new SetStateData
+            {
+                ValidFlag0 = ValidFlags.AllowLeftTriggerFfb | ValidFlags.AllowRightTriggerFfb,
+                L2TriggerEffect = TriggerEffectBuilder.Off(),
+                R2TriggerEffect = TriggerEffectBuilder.Off()
+            };
+
+            // One report for everything, so nothing can be left half reset. The owners are
+            // released under the send locks, so none can come back after it.
+            lock (_audioWriteLock)
+            {
+                lock (_outputSync)
+                {
+                    _triggerOverridesClosed = true;
+                    _triggers.Submit(TriggerOwner.AutoProfile, null, null);
+                    _triggers.SubmitProfile(null, null, false);
+                    _triggers.Submit(TriggerOwner.Manual, null, null);
+                    SendOutputState(ApplyRumbleEncoding(payload, 0, 0, UsesVibrationV2));
+                }
+            }
         }
         catch (Exception ex)
         {
-            // The link may already be gone; the motors will stop when it drops.
+            // The link may already be gone; the effects will stop when it drops.
             // Keep the reason at Debug so a disposal bug is still diagnosable.
-            _log.Debug($"Stopping vibration during dispose failed for {Info.ProductName}", ex);
+            _log.Debug($"Resetting effects during dispose failed for {Info.ProductName}", ex);
         }
 
         if (Interlocked.Exchange(ref _disposed, 1) != 0)

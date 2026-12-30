@@ -12,6 +12,19 @@ namespace DualSenseClient.Core.Utilities;
 public static class UpdateChecker
 {
     /// <summary>
+    /// Whether this build offers updates. Off because the updater targets the upstream
+    /// repository and would replace this fork: turn on together with
+    /// <c>_repository</c> once this fork publishes releases.
+    /// </summary>
+    public static bool IsAvailable
+    {
+        get
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The repository update checks target.
     /// </summary>
     private const string _repository = "DualSenseClient/DualSenseClient";

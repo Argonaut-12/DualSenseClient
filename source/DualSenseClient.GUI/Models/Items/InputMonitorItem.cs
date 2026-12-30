@@ -1833,6 +1833,27 @@ public sealed partial class InputMonitorItem : ObservableObject, IControllerMoni
     }
 
     /// <summary>
+    /// Longest report gap and lost reports of the last few seconds.
+    /// </summary>
+    public string ConnectionQualityText
+    {
+        get
+        {
+            if (_device?.ConnectionQuality is not { } quality)
+            {
+                return Unavailable;
+            }
+
+            string key = quality.LostReports is null
+                ? "DeviceInfoPage.Monitor.Status.ConnectionQuality.Gap"
+                : "DeviceInfoPage.Monitor.Status.ConnectionQuality.GapAndLost";
+            return LocalizationService.GetText(key)
+                .Replace("{gap}", quality.LongestGapMs.ToString())
+                .Replace("{lost}", quality.LostReports.ToString());
+        }
+    }
+
+    /// <summary>
     /// Creates a new input monitor item for the given controller and subscribes to its
     /// input events.
     /// </summary>
@@ -1887,7 +1908,11 @@ public sealed partial class InputMonitorItem : ObservableObject, IControllerMoni
             _device.MuteLedModeChanged += OnLightbarColorChanged;
 
             _pollingRateTimer = new DispatcherTimer(PollingRateRefreshInterval, DispatcherPriority.Background,
-                (_, _) => OnPropertyChanged(nameof(PollingRateHz)));
+                (_, _) =>
+                {
+                    OnPropertyChanged(nameof(PollingRateHz));
+                    OnPropertyChanged(nameof(ConnectionQualityText));
+                });
             _pollingRateTimer.Start();
         }
     }
@@ -1992,67 +2017,8 @@ public sealed partial class InputMonitorItem : ObservableObject, IControllerMoni
     }
 
     /// <summary>
-    /// Builds the adaptive trigger effect block for the given mode and parameters.
-    /// Invalid combinations fall back to Off so a mid-drag slider never throws.
-    /// </summary>
-    private static TriggerEffectBlock BuildTriggerEffect(
-        AutoProfileTriggerMode mode,
-        byte start,
-        byte end,
-        byte force,
-        byte frequency,
-        byte snapForce,
-        byte firstFoot,
-        byte secondFoot,
-        byte amplitudeB,
-        byte period,
-        byte endStrength)
-    {
-        try
-        {
-            return mode switch
-            {
-                AutoProfileTriggerMode.Feedback => TriggerEffectBuilder.Feedback(start, force),
-                AutoProfileTriggerMode.Weapon => TriggerEffectBuilder.Weapon(
-                    (byte)Math.Clamp((int)start, 2, 7),
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 8), 8),
-                    force),
-                AutoProfileTriggerMode.Vibration => TriggerEffectBuilder.Vibration(start, force, frequency),
-                AutoProfileTriggerMode.Bow => TriggerEffectBuilder.Bow(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 8), 8),
-                    force,
-                    snapForce),
-                AutoProfileTriggerMode.Galloping => TriggerEffectBuilder.Galloping(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
-                    firstFoot,
-                    (byte)Math.Clamp((int)secondFoot, Math.Min((int)firstFoot + 1, 7), 7),
-                    frequency),
-                AutoProfileTriggerMode.Machine => TriggerEffectBuilder.Machine(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
-                    (byte)Math.Clamp((int)force, 0, 7),
-                    amplitudeB,
-                    frequency,
-                    period),
-                AutoProfileTriggerMode.SlopeFeedback => TriggerEffectBuilder.SlopeFeedback(
-                    start,
-                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
-                    force,
-                    endStrength),
-                _ => TriggerEffectBuilder.Off()
-            };
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            return TriggerEffectBuilder.Off();
-        }
-    }
-
-    /// <summary>
-    /// Sends the current per-trigger effect state to the controller, turning each trigger off
-    /// when its mode is Off. No-op when no DualSense device is wrapped.
+    /// Applies the tested trigger effects as the <see cref="TriggerOwner.Manual"/> owner. A
+    /// trigger whose mode is Off is released, so the test never blocks the game. No-op when no DualSense device is wrapped.
     /// </summary>
     private void ApplyTriggerEffects()
     {
@@ -2061,35 +2027,43 @@ public sealed partial class InputMonitorItem : ObservableObject, IControllerMoni
             return;
         }
 
-        TriggerEffectBlock left = BuildTriggerEffect(
-            SelectedLeftTriggerMode,
-            (byte)Math.Clamp(LeftTriggerStart, 0, 9),
-            (byte)Math.Clamp(LeftTriggerEnd, 0, 9),
-            (byte)Math.Clamp(LeftTriggerForce, 0, 8),
-            (byte)Math.Clamp(LeftTriggerFrequency, 0, 255),
-            (byte)Math.Clamp(LeftTriggerSnapForce, 0, 8),
-            (byte)Math.Clamp(LeftTriggerFirstFoot, 0, 6),
-            (byte)Math.Clamp(LeftTriggerSecondFoot, 0, 7),
-            (byte)Math.Clamp(LeftTriggerAmplitudeB, 0, 7),
-            (byte)Math.Clamp(LeftTriggerPeriod, 0, 255),
-            (byte)Math.Clamp(LeftTriggerEndStrength, 0, 8));
-        TriggerEffectBlock right = BuildTriggerEffect(
-            SelectedRightTriggerMode,
-            (byte)Math.Clamp(RightTriggerStart, 0, 9),
-            (byte)Math.Clamp(RightTriggerEnd, 0, 9),
-            (byte)Math.Clamp(RightTriggerForce, 0, 8),
-            (byte)Math.Clamp(RightTriggerFrequency, 0, 255),
-            (byte)Math.Clamp(RightTriggerSnapForce, 0, 8),
-            (byte)Math.Clamp(RightTriggerFirstFoot, 0, 6),
-            (byte)Math.Clamp(RightTriggerSecondFoot, 0, 7),
-            (byte)Math.Clamp(RightTriggerAmplitudeB, 0, 7),
-            (byte)Math.Clamp(RightTriggerPeriod, 0, 255),
-            (byte)Math.Clamp(RightTriggerEndStrength, 0, 8));
-        _device.SetTriggerEffects(left, right);
+        TriggerEffectBlock? left = SelectedLeftTriggerMode == AutoProfileTriggerMode.Off
+            ? null
+            : TriggerEffectBuilder.FromSettings(new TriggerEffectSettings
+            {
+                Mode = SelectedLeftTriggerMode,
+                Start = LeftTriggerStart,
+                End = LeftTriggerEnd,
+                Force = LeftTriggerForce,
+                Frequency = LeftTriggerFrequency,
+                SnapForce = LeftTriggerSnapForce,
+                FirstFoot = LeftTriggerFirstFoot,
+                SecondFoot = LeftTriggerSecondFoot,
+                AmplitudeB = LeftTriggerAmplitudeB,
+                Period = LeftTriggerPeriod,
+                EndStrength = LeftTriggerEndStrength
+            });
+        TriggerEffectBlock? right = SelectedRightTriggerMode == AutoProfileTriggerMode.Off
+            ? null
+            : TriggerEffectBuilder.FromSettings(new TriggerEffectSettings
+            {
+                Mode = SelectedRightTriggerMode,
+                Start = RightTriggerStart,
+                End = RightTriggerEnd,
+                Force = RightTriggerForce,
+                Frequency = RightTriggerFrequency,
+                SnapForce = RightTriggerSnapForce,
+                FirstFoot = RightTriggerFirstFoot,
+                SecondFoot = RightTriggerSecondFoot,
+                AmplitudeB = RightTriggerAmplitudeB,
+                Period = RightTriggerPeriod,
+                EndStrength = RightTriggerEndStrength
+            });
+        _device.SetTriggerOverride(TriggerOwner.Manual, left, right);
     }
 
     /// <summary>
-    /// Turns off the vibration motors and adaptive trigger effects on the controller and
+    /// Turns off the test vibration, releases the tested trigger effects and
     /// resets the output-test state so the bound UI reflects the powered-down outputs.
     /// </summary>
     public void ResetTestOutputs()
@@ -2104,7 +2078,8 @@ public sealed partial class InputMonitorItem : ObservableObject, IControllerMoni
                                                || _leftTriggerModeIndex != 0 || _rightTriggerModeIndex != 0;
         if (outputsActive)
         {
-            _device?.ResetOutputs();
+            _device?.SetManualVibration(0, 0);
+            _device?.SetTriggerOverride(TriggerOwner.Manual, null, null);
         }
 
         SetProperty(ref _leftMotorEnabled, false, nameof(LeftMotorEnabled));

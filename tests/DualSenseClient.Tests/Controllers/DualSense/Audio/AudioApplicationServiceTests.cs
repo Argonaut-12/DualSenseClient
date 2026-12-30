@@ -40,10 +40,13 @@ public class AudioApplicationServiceTests
         AudioApplicationService service = new AudioApplicationService();
         bool resolved = service.TryResolveProcessId(executablePath!, out uint processId);
 
+        // Windows before build 20348 has no process loopback, so the resolver returns early. Linux does not gate on support.
+        bool expected = !OperatingSystem.IsWindows() || AudioApplicationService.IsApplicationCaptureSupported;
+
         Assert.Multiple(() =>
         {
-            Assert.That(resolved, Is.True);
-            Assert.That(processId, Is.EqualTo((uint)Environment.ProcessId));
+            Assert.That(resolved, Is.EqualTo(expected));
+            Assert.That(processId, Is.EqualTo(expected ? (uint)Environment.ProcessId : 0u));
         });
     }
 

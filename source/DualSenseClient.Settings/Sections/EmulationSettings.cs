@@ -407,6 +407,12 @@ public class ForwardSettings
     /// </summary>
     [JsonPropertyName("audio_app_mode")]
     public EmulationAudioAppMode AudioAppMode { get; set; } = EmulationAudioAppMode.PlayingApps;
+
+    /// <summary>
+    /// Copies every setting. All members are values or strings, so a shallow copy is independent.
+    /// </summary>
+    /// <returns>The copy.</returns>
+    public ForwardSettings Clone() => (ForwardSettings)MemberwiseClone();
 }
 
 /// <summary>

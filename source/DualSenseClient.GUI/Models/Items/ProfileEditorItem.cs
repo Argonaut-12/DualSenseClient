@@ -6,6 +6,8 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DualSenseClient.GUI.Services;
+using DualSenseClient.GUI.ViewModels;
 using DualSenseClient.Settings;
 using DualSenseClient.Settings.Sections;
 
@@ -92,6 +94,11 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
     private bool _syncingPreset;
 
     /// <summary>
+    /// Tracks whether a lightbar preset is being applied, so its fields are persisted once.
+    /// </summary>
+    private bool _applyingLightbarPreset;
+
+    /// <summary>
     /// Tracks whether the item has been disposed.
     /// </summary>
     private bool _disposed;
@@ -161,6 +168,11 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
     /// Whether the profile's lights take precedence over the virtual controller's output.
     /// </summary>
     [ObservableProperty] private bool _overrideVirtualLights;
+
+    /// <summary>
+    /// Whether the profile's trigger effects replace the game's.
+    /// </summary>
+    [ObservableProperty] private bool _overrideGameTriggers;
 
     /// <summary>
     /// Lightbar red channel (0-255).
@@ -495,6 +507,84 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// The preset that looks like the current lightbar (0 is "Custom"). Setting a preset copies
+    /// the settings its mode reads; the choice itself is not stored.
+    /// </summary>
+    public int LightbarPresetIndex
+    {
+        get
+        {
+            return LightbarPresets.IndexOf(Profile.Lightbar);
+        }
+        set
+        {
+            if (_disposed || value <= 0 || value > LightbarPresets.All.Count || value == LightbarPresetIndex)
+            {
+                return;
+            }
+
+            ApplyLightbarPreset(LightbarPresets.All[value - 1].Settings);
+        }
+    }
+
+    /// <summary>
+    /// The L2 effect editor.
+    /// </summary>
+    public TriggerSideViewModel LeftTrigger { get; }
+
+    /// <summary>
+    /// The R2 effect editor.
+    /// </summary>
+    public TriggerSideViewModel RightTrigger { get; }
+
+    /// <summary>
+    /// The left stick editor.
+    /// </summary>
+    public StickSideViewModel LeftStick { get; }
+
+    /// <summary>
+    /// The right stick editor.
+    /// </summary>
+    public StickSideViewModel RightStick { get; }
+
+    /// <summary>
+    /// Gyro aiming mode, in the order of <see cref="GyroAimingMode"/>.
+    /// </summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsGyroEnabled))]
+    private int _gyroModeIndex;
+
+    /// <summary>
+    /// Gyro aiming sensitivity, 1 to 100.
+    /// </summary>
+    [ObservableProperty] private double _gyroSensitivity;
+
+    /// <summary>
+    /// Deadzone of the game that gyro movement starts beyond, in percent.
+    /// </summary>
+    [ObservableProperty] private double _gyroGameDeadzone;
+
+    /// <summary>
+    /// Whether gyro left and right are swapped.
+    /// </summary>
+    [ObservableProperty] private bool _gyroInvertX;
+
+    /// <summary>
+    /// Whether gyro up and down are swapped.
+    /// </summary>
+    [ObservableProperty] private bool _gyroInvertY;
+
+    /// <summary>
+    /// Whether the gyro settings other than the mode matter.
+    /// </summary>
+    public bool IsGyroEnabled
+    {
+        get
+        {
+            return GyroModeIndex > 0;
+        }
+    }
+
+    /// <summary>
     /// Creates a new profile editor item wrapping the given profile.
     /// </summary>
     /// <param name="profile">The profile to edit.</param>
@@ -505,6 +595,18 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
         _profileService = profileService;
 
         _overrideVirtualLights = profile.OverrideVirtualLights;
+        _overrideGameTriggers = profile.Triggers.OverrideGame;
+        LeftTrigger = new TriggerSideViewModel(LocalizationService.GetText("CustomizationPage.OutputTest.Triggers.Left"),
+            profile.Triggers.Left, Persist);
+        RightTrigger = new TriggerSideViewModel(LocalizationService.GetText("CustomizationPage.OutputTest.Triggers.Right"),
+            profile.Triggers.Right, Persist);
+        LeftStick = new StickSideViewModel(LocalizationService.GetText("CustomizationPage.Sticks.Left"), profile.Sticks.Left, Persist);
+        RightStick = new StickSideViewModel(LocalizationService.GetText("CustomizationPage.Sticks.Right"), profile.Sticks.Right, Persist);
+        _gyroModeIndex = (int)profile.Gyro.Mode;
+        _gyroSensitivity = profile.Gyro.Sensitivity;
+        _gyroGameDeadzone = profile.Gyro.GameDeadzone;
+        _gyroInvertX = profile.Gyro.InvertX;
+        _gyroInvertY = profile.Gyro.InvertY;
         _ledRed = profile.Lightbar.Red;
         _ledGreen = profile.Lightbar.Green;
         _ledBlue = profile.Lightbar.Blue;
@@ -555,6 +657,11 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
     partial void OnOverrideVirtualLightsChanged(bool value) => Persist();
 
     /// <summary>
+    /// Persists the new game trigger override.
+    /// </summary>
+    partial void OnOverrideGameTriggersChanged(bool value) => Persist();
+
+    /// <summary>
     /// Re-raises the derived color properties and persists the new lightbar color.
     /// </summary>
     partial void OnLedRedChanged(double value) => NotifyColorChanged();
@@ -573,6 +680,16 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
     /// Persists the new microphone LED mode.
     /// </summary>
     partial void OnMuteLedModeChanged(int value) => Persist();
+
+    partial void OnGyroModeIndexChanged(int value) => Persist();
+
+    partial void OnGyroSensitivityChanged(double value) => Persist();
+
+    partial void OnGyroGameDeadzoneChanged(double value) => Persist();
+
+    partial void OnGyroInvertXChanged(bool value) => Persist();
+
+    partial void OnGyroInvertYChanged(bool value) => Persist();
 
     /// <summary>
     /// Persists the new player LED layout.
@@ -833,17 +950,84 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Copies the fields the preset's mode reads into the editor, then persists once.
+    /// </summary>
+    private void ApplyLightbarPreset(LightbarSettings preset)
+    {
+        _applyingLightbarPreset = true;
+        try
+        {
+            LightbarModeIndex = (int)preset.Mode;
+            LightbarBrightness = preset.Brightness;
+            switch (preset.Mode)
+            {
+                case LightbarMode.SingleColor:
+                    LightbarColor = Color.FromRgb(preset.Red, preset.Green, preset.Blue);
+                    break;
+                case LightbarMode.Breathing:
+                    LightbarColor = Color.FromRgb(preset.Red, preset.Green, preset.Blue);
+                    LightbarRandomColor = false;
+                    LightbarSpeed = preset.Speed;
+                    BreathMin = preset.BreathMin;
+                    BreathMax = preset.BreathMax;
+                    break;
+                case LightbarMode.MultiColor:
+                    LightbarRandomColor = false;
+                    LightbarSpeed = preset.Speed;
+                    ReplacePalette(preset.Colors);
+                    break;
+                case LightbarMode.Battery:
+                    BatteryChargingAnimation = preset.BatteryChargingAnimation;
+                    LightbarSpeed = preset.Speed;
+                    BatteryPlayerLeds = preset.BatteryPlayerLeds;
+                    BatteryLevelPlayerLeds = preset.BatteryLevelPlayerLeds;
+                    break;
+                case LightbarMode.AudioReactive:
+                    AudioLowColor = ToColor(preset.AudioLowColor);
+                    AudioMidColor = ToColor(preset.AudioMidColor);
+                    AudioHighColor = ToColor(preset.AudioHighColor);
+                    AudioSensitivity = preset.AudioSensitivity;
+                    AudioPlayerLeds = preset.AudioPlayerLeds;
+                    break;
+            }
+        }
+        finally
+        {
+            _applyingLightbarPreset = false;
+        }
+
+        Persist();
+    }
+
+    /// <summary>
+    /// Fills the palette with new items for the given colors and selects the first.
+    /// </summary>
+    private void ReplacePalette(IEnumerable<LightbarColorSetting> colors)
+    {
+        Palette.Clear();
+        foreach (LightbarColorSetting color in colors)
+        {
+            Palette.Add(new LightbarPaletteItem(ToColor(color), _ => Persist()));
+        }
+
+        SelectedPaletteItem = Palette.FirstOrDefault();
+    }
+
+    /// <summary>
     /// Writes the current UI state back into <see cref="Profile"/> immediately (so the
     /// in-memory profile is always current) and schedules a debounced disk save.
     /// </summary>
     private void Persist()
     {
-        if (_disposed)
+        if (_disposed || _applyingLightbarPreset)
         {
             return;
         }
 
         Profile.OverrideVirtualLights = OverrideVirtualLights;
+        Profile.Triggers.OverrideGame = OverrideGameTriggers;
+        Profile.Triggers.Left = LeftTrigger.Settings;
+        Profile.Triggers.Right = RightTrigger.Settings;
         Profile.Lightbar.Red = Channel(LedRed);
         Profile.Lightbar.Green = Channel(LedGreen);
         Profile.Lightbar.Blue = Channel(LedBlue);
@@ -867,6 +1051,12 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
         Profile.Lightbar.BatteryLevelPlayerLeds = BatteryLevelPlayerLeds;
         Profile.MicLed.Mode = (byte)Math.Clamp(MuteLedMode, 0, 2);
         Profile.PlayerLeds.Mask = ComputePlayerLedMask();
+        Profile.Gyro.Mode = (GyroAimingMode)Math.Clamp(GyroModeIndex, 0, 3);
+        Profile.Gyro.Sensitivity = (int)Math.Round(Math.Clamp(GyroSensitivity, GyroSettings.MinSensitivity, GyroSettings.MaxSensitivity));
+        Profile.Gyro.GameDeadzone = (int)Math.Round(Math.Clamp(GyroGameDeadzone, 0, GyroSettings.MaxGameDeadzone));
+        Profile.Gyro.InvertX = GyroInvertX;
+        Profile.Gyro.InvertY = GyroInvertY;
+        OnPropertyChanged(nameof(LightbarPresetIndex));
         ProfileChanged?.Invoke(this, EventArgs.Empty);
         ScheduleCommit();
     }
@@ -959,13 +1149,7 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
     [RelayCommand]
     private void ResetPalette()
     {
-        Palette.Clear();
-        foreach (LightbarColorSetting color in LightbarSettings.CreateDefaultColors())
-        {
-            Palette.Add(new LightbarPaletteItem(ToColor(color), _ => Persist()));
-        }
-
-        SelectedPaletteItem = Palette.FirstOrDefault();
+        ReplacePalette(LightbarSettings.CreateDefaultColors());
         Persist();
     }
 
@@ -1024,6 +1208,12 @@ public sealed partial class ProfileEditorItem : ObservableObject, IDisposable
             _profileService.Save();
         }
     }
+
+    /// <summary>
+    /// What a screen reader announces for this item in a list.
+    /// </summary>
+    /// <returns>The label shown for it.</returns>
+    public override string ToString() => Name;
 }
 
 /// <summary>
@@ -1136,6 +1326,12 @@ public sealed partial class LightbarPaletteItem : ObservableObject
     /// Converts a slider value to the 0-255 channel byte.
     /// </summary>
     private static byte Channel(double value) => (byte)Math.Round(Math.Clamp(value, 0, 255));
+
+    /// <summary>
+    /// What a screen reader announces for this item in a list.
+    /// </summary>
+    /// <returns>The label shown for it.</returns>
+    public override string ToString() => Hex;
 }
 
 /// <summary>

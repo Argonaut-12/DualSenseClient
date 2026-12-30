@@ -9,7 +9,7 @@ namespace DualSenseClient.Core.Utilities;
 /// </summary>
 /// <remarks>
 /// The commit SHA is embedded in <see cref="AssemblyInformationalVersionAttribute"/>
-/// (e.g. <c>1.0.0+0123456789abcdef...</c>) by the .NET SDK when building from a git
+/// (e.g. <c>1.1.0-beta+0123456789abcdef...</c>) by the .NET SDK when building from a git
 /// repository. When it is absent, the commit properties are empty and
 /// <see cref="VersionWithCommit"/> falls back to the plain version.
 /// </remarks>
@@ -62,7 +62,7 @@ public static class AppInfo
         CommitSha.Length > ShortShaLength ? CommitSha[..ShortShaLength] : CommitSha;
 
     /// <summary>
-    /// Gets the version string including the build commit, e.g. <c>v1.0.0 (abc1234)</c>.
+    /// Gets the version string including the build commit, e.g. <c>v1.1.0-beta (abc1234)</c>.
     /// Debug builds show <c>DEBUG</c> instead of the commit; when no commit is embedded
     /// only the plain version is returned.
     /// </summary>
@@ -85,13 +85,25 @@ public static class AppInfo
     }
 
     /// <summary>
-    /// Formats <see cref="Version"/> together with the build commit:
-    /// <c>v{major}.{minor}.{build} ({commit})</c> in release builds, <c>(DEBUG)</c> in
-    /// debug builds, or just the version when no commit is embedded.
+    /// The version shown to users: the informational version without its commit part, so a
+    /// pre-release suffix such as <c>-beta</c> is kept, or <paramref name="version"/> when
+    /// there is none.
+    /// </summary>
+    internal static string DisplayVersion(string? informationalVersion, Version version)
+    {
+        string text = informationalVersion?.Split('+')[0] ?? string.Empty;
+        return text.Length > 0 ? $"v{text}" : $"v{version.Major}.{version.Minor}.{version.Build}";
+    }
+
+    /// <summary>
+    /// Formats <see cref="DisplayVersion"/> together with the build commit:
+    /// <c>v{version} ({commit})</c> in release builds, <c>(DEBUG)</c> in debug builds, or
+    /// just the version when no commit is embedded.
     /// </summary>
     private static string BuildVersionWithCommit()
     {
-        string baseVersion = $"v{Version.Major}.{Version.Minor}.{Version.Build}";
+        string baseVersion = DisplayVersion(_assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+            Version);
         if (string.IsNullOrEmpty(CommitSha))
         {
             return baseVersion;

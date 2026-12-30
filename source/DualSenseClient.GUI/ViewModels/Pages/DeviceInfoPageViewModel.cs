@@ -69,6 +69,11 @@ public partial class DeviceInfoPageViewModel : ObservableObject
     private readonly IControllerHidingService _hiding;
 
     /// <summary>
+    /// Remembers which controllers the user chose to hide.
+    /// </summary>
+    private readonly HiddenControllerService _hiddenControllers;
+
+    /// <summary>
     /// Persisted UI settings, backing the dongle auto-refresh toggle.
     /// </summary>
     private readonly SettingsService _settingsService;
@@ -417,15 +422,15 @@ public partial class DeviceInfoPageViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Re-applies the profile currently used by the selected controller (the bound profile,
-    /// or the default when unbound) to push its current settings back to the controller.
+    /// Re-applies the profile currently used by the selected controller (the active
+    /// profile) to push its current settings back to the controller.
     /// </summary>
     [RelayCommand]
     private void ReapplyProfile() => ApplyBoundProfileToController();
 
     /// <summary>
-    /// Applies the profile currently used by the selected controller (bound profile, or the
-    /// default when unbound), so an assignment change takes effect immediately. Only the
+    /// Applies the profile currently used by the selected controller (the active
+    /// profile), so an assignment change takes effect immediately. Only the
     /// controller-side light settings are reapplied.
     /// </summary>
     private void ApplyBoundProfileToController()
@@ -443,8 +448,8 @@ public partial class DeviceInfoPageViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Gets the profile the selected controller is currently using: the bound profile, or
-    /// the default profile when unbound or the bound profile no longer exists.
+    /// Gets the profile the selected controller is currently using: the temporary auto
+    /// profile, else the bound one, else the default.
     /// </summary>
     private Profile? GetCurrentControllerProfile()
     {
@@ -513,7 +518,16 @@ public partial class DeviceInfoPageViewModel : ObservableObject
                 return;
             }
 
-            _hiding.SetControllerHidden(instanceId, value);
+            // Only Windows leaves a controller hidden after exit; the Linux helper restores it.
+            if (OperatingSystem.IsWindows())
+            {
+                _hiddenControllers.SetHidden(instanceId, value);
+            }
+            else
+            {
+                _hiding.SetControllerHidden(instanceId, value);
+            }
+
             OnPropertyChanged();
         }
     }
@@ -606,6 +620,7 @@ public partial class DeviceInfoPageViewModel : ObservableObject
         _controllerService = App.Services.GetRequiredService<ControllerInfoService>();
         _illustrationService = App.Services.GetRequiredService<ControllerIllustrationService>();
         _hiding = App.Services.GetRequiredService<IControllerHidingService>();
+        _hiddenControllers = App.Services.GetRequiredService<HiddenControllerService>();
         _profileService = App.Services.GetRequiredService<ProfileService>();
         _profileActivation = App.Services.GetRequiredService<IProfileActivation>();
         _settingsService = App.Services.GetRequiredService<SettingsService>();

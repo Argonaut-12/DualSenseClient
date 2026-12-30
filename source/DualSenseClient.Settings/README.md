@@ -78,6 +78,20 @@ var store = new JsonFileStore<MyData>(path)
 };
 ```
 
+Saves go through a `{FilePath}.tmp` file that then replaces the target, so an interrupted save leaves the previous file
+intact.
+
+If the file exists but is unreadable or damaged (not parseable, or its root is not a JSON object), `Load` restores from
+`{FilePath}.backup` and keeps the damaged content in `{FilePath}.corrupt`. Without a usable backup it uses defaults. A
+damaged file is never copied over the backup. A missing file always means defaults, so deleting it resets the settings.
+If the file could not be preserved at load, the next save copies it to `.corrupt` first and is skipped while that fails.
+
+## Remembered Hidden Controllers
+
+`hiddenControllers` in `config.json` is a list of device instance IDs (empty by default) that the user chose to hide on
+Windows. The app shows them again on exit and hides them again at the next start. A value that is not a list of strings
+is read as the empty list.
+
 ## Adding a New Settings Section
 
 1. Create a class in `Sections/`:
@@ -228,6 +242,8 @@ This follows the same pattern as `SettingsService` but with its own model, file,
 2. Overlays valid values from the JSON file
 3. Skips invalid/malformed properties silently
 
+`TryDeserialize` additionally returns `false` when the whole document is unusable.
+
 This means if a user manually edits `config.json` and introduces a typo, the app keeps defaults for that field while
 preserving all valid fields.
 
@@ -250,4 +266,4 @@ Result: `LogLevel` stays at default (`Info`), `Language` is set to `"fr"`.
 |--------------|---------------------------------------------------|------------------------------------------------|
 | File path    | `{AppContext.BaseDirectory}/Config/config.json`   | Pass `settingsPath` to constructor to override |
 | JSON options | `WriteIndented = true`, `JsonStringEnumConverter` | Pass `jsonOptions` to constructor to override  |
-| Backup path  | `{FilePath}.backup`                               | Created automatically before each save         |
+| Backup path  | `{FilePath}.backup`                               | Created before each save, read if damaged      |

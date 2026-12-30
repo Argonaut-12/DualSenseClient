@@ -560,4 +560,132 @@ public class ProfileServiceTests
             Assert.That(profile.Lightbar.Clone().AudioLowColor.Green, Is.EqualTo(80));
         });
     }
+
+    [Test]
+    public void Load_TruncatedFile_RestoresProfilesFromBackup()
+    {
+        ProfileService service = CreateService();
+        service.CreateProfile("Night Mode");
+        service.CreateProfile("Day Mode");
+        string json = File.ReadAllText(ProfilesPath);
+        File.WriteAllText(ProfilesPath, json[..(json.Length / 2)]);
+
+        ProfileService reloaded = CreateService();
+        Assert.That(reloaded.GetProfile("Night Mode"), Is.Not.Null);
+        reloaded.Save();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(File.ReadAllText(ProfilesPath), Does.Contain("Night Mode"));
+            Assert.That(File.ReadAllText(ProfilesPath + ".backup"), Does.Contain("Night Mode"));
+        });
+    }
+
+    private void WriteProfiles(string json)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(ProfilesPath)!);
+        File.WriteAllText(ProfilesPath, json);
+    }
+
+    [Test]
+    public void Triggers_MissingFromAnOldFile_DefaultToNothing()
+    {
+        WriteProfiles("""{ "profiles": [ { "name": "Old", "lightbar": { "red": 7 } } ] }""");
+
+        Profile profile = CreateService().GetProfile("Old")!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.Lightbar.Red, Is.EqualTo(7));
+            Assert.That(profile.Triggers.OverrideGame, Is.False);
+            Assert.That(profile.Triggers.Left, Is.Null);
+            Assert.That(profile.Triggers.Right, Is.Null);
+        });
+    }
+
+    [Test]
+    public void Triggers_RoundTrip()
+    {
+        ProfileService service = CreateService();
+        Profile profile = service.CreateProfile("Racing");
+        profile.Triggers.OverrideGame = true;
+        profile.Triggers.Left = new TriggerEffectSettings
+        {
+            Mode = AutoProfileTriggerMode.SlopeFeedback,
+            End = 9,
+            Force = 2
+        };
+        service.Save();
+
+        string json = File.ReadAllText(ProfilesPath);
+        Profile loaded = CreateService().GetProfile("Racing")!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(json, Does.Contain("\"override_game\": true").And.Contain("\"right\": null"));
+            Assert.That(loaded.Triggers.OverrideGame, Is.True);
+            Assert.That(loaded.Triggers.Left?.Mode, Is.EqualTo(AutoProfileTriggerMode.SlopeFeedback));
+            Assert.That(loaded.Triggers.Left?.End, Is.EqualTo(9));
+            Assert.That(loaded.Triggers.Right, Is.Null);
+        });
+    }
+
+    [TestCase("null")]
+    [TestCase("5")]
+    [TestCase("\"abc\"")]
+    [TestCase("[]")]
+    public void Triggers_Malformed_KeepTheRestOfTheFile(string value)
+    {
+        WriteProfiles($$"""{ "profiles": [ { "name": "Kept", "triggers": {{value}} }, { "name": "Other" } ] }""");
+
+        ProfileService service = CreateService();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(service.GetProfile("Other"), Is.Not.Null);
+            Assert.That(service.GetProfile("Kept")?.Triggers.Left, Is.Null);
+        });
+    }
+
+    [Test]
+    public void Triggers_MalformedMembers_KeepTheValidOnes()
+    {
+        WriteProfiles("""
+                      { "profiles": [ { "name": "Kept", "triggers": {
+                        "override_game": "yes", "left": 3,
+                        "right": { "mode": "NoSuchMode", "start": "x", "force": 2 } } } ] }
+                      """);
+
+        Profile profile = CreateService().GetProfile("Kept")!;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(profile.Triggers.OverrideGame, Is.False);
+            Assert.That(profile.Triggers.Left, Is.Null);
+            Assert.That(profile.Triggers.Right?.Mode, Is.EqualTo(AutoProfileTriggerMode.Off));
+            Assert.That(profile.Triggers.Right?.Force, Is.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public void DuplicateProfile_CopiesTheTriggersDeeply()
+    {
+        ProfileService service = CreateService();
+        Profile source = service.CreateProfile("Racing");
+        source.Triggers.OverrideGame = true;
+        source.Triggers.Right = new TriggerEffectSettings
+        {
+            Force = 2
+        };
+
+        Profile copy = service.DuplicateProfile("Racing")!;
+        source.Triggers.Right.Force = 7;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(copy.Triggers.OverrideGame, Is.True);
+            Assert.That(copy.Triggers.Right?.Force, Is.EqualTo(2));
+            Assert.That(copy.Triggers.Left, Is.Null);
+        });
+    }
 }

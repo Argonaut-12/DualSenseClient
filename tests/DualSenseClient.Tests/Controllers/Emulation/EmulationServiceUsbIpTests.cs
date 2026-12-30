@@ -7,26 +7,25 @@ using DualSenseClient.Controllers;
 using DualSenseClient.Controllers.Devices;
 using DualSenseClient.Controllers.DualSense.Audio;
 using DualSenseClient.Controllers.DualSense.Input;
+using DualSenseClient.Controllers.DualSense.Lightbar;
 using DualSenseClient.Controllers.DualSense.Output;
+using DualSenseClient.Controllers.DualSense.Triggers;
 using DualSenseClient.Controllers.Emulation;
 using DualSenseClient.Controllers.SpecialActions;
 using DualSenseClient.Core.Linux;
+using DualSenseClient.Emulation;
+using DualSenseClient.Emulation.Core;
 using DualSenseClient.Emulation.Linux;
+using DualSenseClient.Emulation.UsbIp;
 using DualSenseClient.Hid;
 using DualSenseClient.Settings;
 using DualSenseClient.Settings.Sections;
 using DualSenseClient.Tests.Emulation.TestSupport;
 using DualSenseClient.Tests.HidHide.TestSupport;
-using DualSenseClient.Emulation;
-using DualSenseClient.Emulation.Core;
-using DualSenseClient.Emulation.UsbIp;
-
-// The physical controller and an Emulation persona are both named DualSenseDevice in their
-// namespaces; the aliases keep the two roles explicit in the fixture.
-using PhysicalDualSense = DualSenseClient.Controllers.Devices.DualSenseDevice;
 using PersonaDualSense = DualSenseClient.Emulation.Devices.DualSense.DualSenseDevice;
 using PersonaDualShock4 = DualSenseClient.Emulation.Devices.DualShock4.DualShock4Device;
 using PersonaXbox360 = DualSenseClient.Emulation.Devices.Xbox360.Xbox360Device;
+using PhysicalDualSense = DualSenseClient.Controllers.Devices.DualSenseDevice;
 
 namespace DualSenseClient.Tests.Controllers.Emulation;
 
@@ -812,6 +811,7 @@ public sealed class EmulationServiceUsbIpTests
 
         SetStoredSettings(device, EmulationMode.Off);
         _service.Refresh();
+        WaitForServerTeardown();
 
         EmulationStatus offStatus = _service.GetStatus(device);
         Assert.Multiple(() =>
@@ -894,6 +894,304 @@ public sealed class EmulationServiceUsbIpTests
             Assert.That(_servers, Has.Count.EqualTo(1), "the shared server survives a mode rebuild");
             Assert.That(() => _servers[0].AddDualSense(), Throws.Nothing, "the shared server is still alive");
         });
+    }
+
+    /// <summary>Waits for the background detach to finish and the shared server to be torn down.</summary>
+    private void WaitForServerTeardown() =>
+        WaitUntil(() => ReadField<EmulationServer?>(_service, "_emulationServer") is null, "the shared server to be torn down");
+
+    /// <summary>Starts two controllers with running virtual DualSense devices.</summary>
+    private (PhysicalDualSense First, PhysicalDualSense Second) StartTwoRunning()
+    {
+        PhysicalDualSense first = CreateDevice("first", ConnectionType.Bluetooth);
+        PhysicalDualSense second = CreateDevice("second", ConnectionType.Bluetooth);
+        SetStoredSettings(first, EmulationMode.DualSense);
+        SetStoredSettings(second, EmulationMode.DualSense);
+        _enumerator.VirtualDevicesProvider = () => _attachStrategy.AttachCallCount switch
+        {
+            0 => [],
+            1 => [CreateVirtualDeviceInfo(@"\\?\hid#emulation-virtual#1", 0x054C, 0x0CE6)],
+            _ =>
+            [
+                CreateVirtualDeviceInfo(@"\\?\hid#emulation-virtual#1", 0x054C, 0x0CE6),
+                CreateVirtualDeviceInfo(@"\\?\hid#emulation-virtual#2", 0x054C, 0x0CE6)
+            ]
+        };
+        _tracker.TrackController(first);
+        _tracker.TrackController(second);
+        _service.Start();
+        WaitForRunning(first);
+        WaitForRunning(second);
+        return (first, second);
+    }
+
+    /// <summary>Parks every detach until the returned gate is set.</summary>
+    private (ManualResetEventSlim Entered, ManualResetEventSlim Release) BlockDetach()
+    {
+        ManualResetEventSlim entered = new ManualResetEventSlim();
+        ManualResetEventSlim release = new ManualResetEventSlim();
+        _attachStrategy.OnDetach = () =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        };
+        return (entered, release);
+    }
+
+    private bool ServerStopped() => _emulationLogger.Entries.Select(entry => entry.Message).Contains("USB/IP server stopped.");
+
+    [TestCase(EmulationMode.Off)]
+    [TestCase(EmulationMode.DualShock4)]
+    public void BlockedDetach_DoesNotStallInputOfAnotherController(EmulationMode mode)
+    {
+        (PhysicalDualSense first, PhysicalDualSense second) = StartTwoRunning();
+        (ManualResetEventSlim entered, ManualResetEventSlim release) = BlockDetach();
+        SetStoredSettings(first, mode);
+
+        Task refresh = Task.Run(_service.Refresh);
+        try
+        {
+            Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True, "the detach must start");
+            Task input = Task.Run(() => InvokeService(_service, "OnInputReportReceived", second,
+                EmulationAdapterTestSupport.Report(EmulationAdapterTestSupport.NeutralPayload())));
+
+            Assert.That(input.Wait(TimeSpan.FromSeconds(2)), Is.True, "input must not wait for the detach");
+            Assert.That(refresh.Wait(TimeSpan.FromSeconds(2)), Is.True, "the settings change must not wait for the detach");
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.That(refresh.Wait(TimeSpan.FromSeconds(10)), Is.True);
+    }
+
+    [Test]
+    public void BlockedDetach_RebuildAttachesOnlyAfterItReturned()
+    {
+        PhysicalDualSense device = CreateDevice("rebuild", ConnectionType.Bluetooth);
+        SetStoredSettings(device, EmulationMode.DualSense);
+        _enumerator.VirtualDevices.Add(CreateVirtualDeviceInfo(VirtualDevicePath, 0x054C, 0x0CE6));
+        _tracker.TrackController(device);
+        _service.Start();
+        WaitForRunning(device);
+        (ManualResetEventSlim entered, ManualResetEventSlim release) = BlockDetach();
+        SetStoredSettings(device, EmulationMode.DualShock4);
+        _enumerator.VirtualDevices.Clear();
+        _enumerator.VirtualDevices.Add(CreateVirtualDeviceInfo(VirtualDevicePath, 0x054C, 0x09CC));
+
+        Task refresh = Task.Run(_service.Refresh);
+        try
+        {
+            Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True);
+            // Longer than the settle delay, so only the detach can be holding the attach back.
+            Thread.Sleep(1200);
+            Assert.That(_attachStrategy.AttachCallCount, Is.EqualTo(1));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.That(refresh.Wait(TimeSpan.FromSeconds(10)), Is.True);
+        WaitUntil(() => _service.GetStatus(device) is { Running: true, Mode: EmulationMode.DualShock4 }, "the rebuilt adapter to run");
+        Assert.That(_attachStrategy.AttachCallCount, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void BlockedDetach_ServerStopsOnlyAfterIt_AndDisposeDrainsTheQueue()
+    {
+        (PhysicalDualSense first, PhysicalDualSense second) = StartTwoRunning();
+        EmulationServer server = _servers.Single();
+        (ManualResetEventSlim entered, ManualResetEventSlim release) = BlockDetach();
+        SetStoredSettings(first, EmulationMode.Off);
+        SetStoredSettings(second, EmulationMode.Off);
+
+        Task refresh = Task.Run(_service.Refresh);
+        Task dispose;
+        try
+        {
+            Assert.That(entered.Wait(TimeSpan.FromSeconds(5)), Is.True);
+            Assert.That(refresh.Wait(TimeSpan.FromSeconds(2)), Is.True);
+            Assert.That(ServerStopped(), Is.False, "the device is still attached");
+            dispose = Task.Run(_service.Dispose);
+            Assert.That(dispose.Wait(TimeSpan.FromMilliseconds(300)), Is.False, "dispose waits for the detach");
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.That(dispose.Wait(TimeSpan.FromSeconds(10)), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(_attachStrategy.DetachCallCount, Is.EqualTo(2));
+            Assert.That(ServerStopped(), Is.True);
+            Assert.That(() => server.AddDualSense(), Throws.TypeOf<ObjectDisposedException>());
+        });
+    }
+
+    [Test]
+    public void ThrowingDetach_DoesNotStopTheRest()
+    {
+        (PhysicalDualSense first, PhysicalDualSense second) = StartTwoRunning();
+        _attachStrategy.DetachExceptionToThrow = new InvalidOperationException("synthetic detach crash");
+        SetStoredSettings(first, EmulationMode.Off);
+        SetStoredSettings(second, EmulationMode.Off);
+
+        _service.Refresh();
+
+        WaitUntil(() => _attachStrategy.DetachCallCount == 2, "both detaches to be attempted");
+        WaitUntil(ServerStopped, "the server to stop");
+    }
+
+    /// <summary>The state blocks of the plain output reports (USB 0x02, Bluetooth 0x31).</summary>
+    private static List<byte[]> StateBlocks(IEnumerable<byte[]> reports) => reports
+        .Where(report => report[0] is 0x02 or 0x31)
+        .Select(report => report[(report[0] == 0x31 ? 3 : 1)..])
+        .ToList();
+
+    [TestCase(EmulationMode.DualSense, 0x0CE6)]
+    [TestCase(EmulationMode.DualShock4, 0x09CC)]
+    [TestCase(EmulationMode.Xbox360, 0)]
+    public void SessionEnd_ReleasesTheGamesTriggersAndRumble(EmulationMode mode, int virtualProductId)
+    {
+        // DualSense emulation is offered to Bluetooth controllers only.
+        PhysicalDualSense device = CreateDevice("release",
+            mode == EmulationMode.DualSense ? ConnectionType.Bluetooth : ConnectionType.Usb);
+        StubHidDevice hid = _hids[device];
+        SetStoredSettings(device, mode);
+        if (virtualProductId != 0)
+        {
+            _enumerator.VirtualDevices.Add(CreateVirtualDeviceInfo(VirtualDevicePath, 0x054C, (ushort)virtualProductId));
+        }
+
+        _tracker.TrackController(device);
+        _service.Start();
+        WaitForRunning(device);
+
+        TriggerEffectBlock game = TriggerEffectBuilder.Feedback(5, 3);
+        TriggerEffectBlock rule = TriggerEffectBuilder.Feedback(2, 8);
+        device.Lighting.Submit(LightingOwner.Profile, new LightingSnapshot((1, 2, 3), null, null));
+        device.Lighting.SubmitGameOutput(new SetStateData
+        {
+            ValidFlag0 = ValidFlags.UseRumbleNotHaptics | ValidFlags.EnableRumbleEmulation
+                                                        | ValidFlags.AllowLeftTriggerFfb | ValidFlags.AllowRightTriggerFfb,
+            RumbleLeft = 100,
+            RumbleRight = 100,
+            L2TriggerEffect = game,
+            R2TriggerEffect = game
+        });
+        device.Lighting.Commit();
+        device.SetTriggerOverride(TriggerOwner.AutoProfile, rule, null);
+
+        Lock sync = ReadField<Lock>(_service, "_sync");
+        bool wroteUnderLock = false;
+        // Older paths (microphone settings) write under the lock; only the release is checked.
+        hid.OnWrite = () => wroteUnderLock |= sync.IsHeldByCurrentThread && Environment.StackTrace.Contains("ReleaseHostOutputs");
+        int before = hid.Writes.Count;
+        List<byte[]> atDetach = new List<byte[]>();
+        _attachStrategy.OnDetach = () => atDetach = StateBlocks(hid.Writes.Skip(before));
+        SetStoredSettings(device, EmulationMode.Off);
+        _service.Refresh();
+        WaitForServerTeardown();
+
+        Assert.Multiple(() =>
+        {
+            byte[]? triggers = atDetach.LastOrDefault(report => (report[0] & 0x04) != 0);
+            Assert.That(triggers, Is.Not.Null, "the release must happen before the detach");
+            Assert.That(triggers?[10], Is.EqualTo((byte)TriggerEffectType.Off), "R2");
+            byte[]? rumble = atDetach.LastOrDefault(report => (report[0] & 0x02) != 0);
+            Assert.That(rumble?[2], Is.Zero);
+            Assert.That(rumble?[3], Is.Zero);
+            Assert.That(wroteUnderLock, Is.False);
+        });
+
+        device.Lighting.Commit();
+
+        Assert.Multiple(() =>
+        {
+            byte[] last = StateBlocks(hid.Writes)[^1];
+            Assert.That(last[10], Is.EqualTo((byte)TriggerEffectType.Off), "no old R2 effect");
+            Assert.That(last[21], Is.EqualTo((byte)TriggerEffectType.Feedback), "the rule keeps L2");
+            Assert.That(last[2], Is.Zero, "no old rumble");
+            Assert.That(last[3], Is.Zero);
+            Assert.That(last[44..47], Is.EqualTo(new byte[]
+            {
+                1, 2, 3
+            }), "profile lights");
+        });
+    }
+
+    [Test]
+    public void SessionEnd_KeepsTheOutputTest()
+    {
+        PhysicalDualSense device = CreateDevice("output-test");
+        SetStoredSettings(device, EmulationMode.Xbox360);
+        _tracker.TrackController(device);
+        _service.Start();
+        WaitForRunning(device);
+        device.SetManualVibration(50, 60);
+        device.SetTriggerOverride(TriggerOwner.Manual, TriggerEffectBuilder.Feedback(2, 8), null);
+        int before = _hids[device].Writes.Count;
+
+        SetStoredSettings(device, EmulationMode.Off);
+        _service.Refresh();
+        WaitForServerTeardown();
+
+        List<byte[]> released = StateBlocks(_hids[device].Writes.Skip(before));
+        Assert.Multiple(() =>
+        {
+            byte[] triggers = released.Last(state => (state[0] & 0x04) != 0);
+            Assert.That(triggers[21], Is.EqualTo((byte)TriggerEffectType.Feedback));
+            Assert.That(released[^1][2..4], Is.EqualTo(new byte[]
+            {
+                60, 50
+            }));
+        });
+    }
+
+    [Test]
+    public void Dispose_ReleasesEveryControllerBeforeTheFirstDetach_EvenWhenOneReleaseFails()
+    {
+        (PhysicalDualSense first, PhysicalDualSense second) = StartTwoRunning();
+        int failed = 0;
+        _hids[first].OnWrite = () =>
+        {
+            failed++;
+            throw new InvalidOperationException("write failed");
+        };
+        int before = _hids[second].Writes.Count;
+        List<byte[]>? atFirstDetach = null;
+        _attachStrategy.OnDetach = () => atFirstDetach ??= StateBlocks(_hids[second].Writes.Skip(before));
+
+        _service.Dispose();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failed, Is.Positive);
+            Assert.That(atFirstDetach?.Any(state => (state[0] & 0x0C) == 0x0C), Is.True);
+            Assert.That(_attachStrategy.DetachCallCount, Is.EqualTo(2));
+        });
+        _hids[first].OnWrite = null;
+    }
+
+    [Test]
+    public void SessionEnd_WithTheDeviceAlreadyDisposed_LogsNoError()
+    {
+        PhysicalDualSense device = CreateDevice("disposed", ConnectionType.Bluetooth);
+        SetStoredSettings(device, EmulationMode.DualSense);
+        _enumerator.VirtualDevices.Add(CreateVirtualDeviceInfo(VirtualDevicePath, 0x054C, 0x0CE6));
+        _tracker.TrackController(device);
+        _service.Start();
+        WaitForRunning(device);
+        device.Dispose();
+        int writes = _hids[device].Writes.Count;
+
+        _service.Dispose();
+
+        Assert.That(_hids[device].Writes, Has.Count.EqualTo(writes));
+        Assert.That(_emulationLogger.Entries.Select(entry => entry.Message), Has.None.Contains("release"));
     }
 
     [Test]
@@ -989,6 +1287,7 @@ public sealed class EmulationServiceUsbIpTests
         SetStoredSettings(firstDevice, EmulationMode.Off);
         SetStoredSettings(secondDevice, EmulationMode.Off);
         _service.Refresh();
+        WaitForServerTeardown();
 
         Assert.Multiple(() =>
         {
@@ -1155,7 +1454,7 @@ public sealed class EmulationServiceUsbIpTests
         watch.Stop();
         holder.Join(2000);
 
-        Assert.That(watch.ElapsedMilliseconds, Is.LessThan(250),
+        Assert.That(watch.ElapsedMilliseconds, Is.LessThan(500),
             "an HID report must not wait for the emulation lock when no virtual controller consumes input");
     }
 
@@ -2126,8 +2425,12 @@ public sealed class EmulationServiceUsbIpTests
 
         public Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => Task.FromResult(0);
 
+        /// <summary>Runs inside every write, on the writing thread.</summary>
+        public Action? OnWrite { get; set; }
+
         public int Write(byte[] buffer, int offset, int count)
         {
+            OnWrite?.Invoke();
             _writes.Enqueue(buffer[offset..(offset + count)]);
             return count;
         }

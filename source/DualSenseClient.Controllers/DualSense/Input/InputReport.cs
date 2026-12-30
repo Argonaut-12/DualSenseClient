@@ -9,7 +9,7 @@ public readonly struct InputReport
     /// <summary>
     /// Button and stick state (bytes 0-9).
     /// </summary>
-    public InputState Input { get; }
+    public InputState Input { get; private init; }
 
     /// <summary>
     /// Gyroscope and accelerometer data (bytes 15-31).
@@ -74,5 +74,28 @@ public readonly struct InputReport
         Battery = new BatteryState(buffer[offset + 52]);
         Connection = new ConnectionStatus(buffer[offset + 53]);
         UsbRaw64 = usbRaw64;
+    }
+
+    /// <summary>
+    /// Copies the report with other stick positions. A raw image is copied before its stick
+    /// bytes are replaced, because the original is shared between subscribers.
+    /// </summary>
+    internal InputReport WithSticks(byte leftX, byte leftY, byte rightX, byte rightY)
+    {
+        byte[]? raw = null;
+        if (UsbRaw64 is not null)
+        {
+            raw = (byte[])UsbRaw64.Clone();
+            raw[1] = leftX;
+            raw[2] = leftY;
+            raw[3] = rightX;
+            raw[4] = rightY;
+        }
+
+        return this with
+        {
+            Input = Input.WithSticks(leftX, leftY, rightX, rightY),
+            UsbRaw64 = raw
+        };
     }
 }

@@ -134,4 +134,30 @@ public class LenientJsonDeserializerTests
         Assert.That(result.Debug.LogLevel, Is.EqualTo(LogLevel.Info));
         Assert.That(result.Ui.Language, Is.EqualTo("en"));
     }
+
+    [TestCase("not json")]
+    [TestCase("")]
+    [TestCase("null")]
+    [TestCase("[]")]
+    [TestCase("1")]
+    [TestCase("""{"ui":{},"ui":{}}""")]
+    public void TryDeserialize_UnusableDocument_ReturnsFalseWithDefaults(string json)
+    {
+        bool usable = DualSenseClient.Settings.LenientJsonDeserializer.TryDeserialize(json, _options, out SettingsModel result);
+
+        Assert.That(usable, Is.False);
+        Assert.That(result.Ui.Language, Is.EqualTo("en"));
+    }
+
+    [Test]
+    public void TryDeserialize_ObjectWithInvalidValue_ReturnsTrue()
+    {
+        string json = """{"debug":{"log_level":"bogus"},"ui":{"language":"fr"}}""";
+
+        bool usable = DualSenseClient.Settings.LenientJsonDeserializer.TryDeserialize(json, _options, out SettingsModel result);
+
+        Assert.That(usable, Is.True);
+        Assert.That(result.Ui.Language, Is.EqualTo("fr"));
+        Assert.That(result.Debug.LogLevel, Is.EqualTo(LogLevel.Info));
+    }
 }

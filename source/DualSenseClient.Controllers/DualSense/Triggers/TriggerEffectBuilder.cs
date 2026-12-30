@@ -1,3 +1,5 @@
+using DualSenseClient.Settings.Sections;
+
 namespace DualSenseClient.Controllers.DualSense.Triggers;
 
 /// <summary>
@@ -13,6 +15,72 @@ namespace DualSenseClient.Controllers.DualSense.Triggers;
 /// </remarks>
 public static class TriggerEffectBuilder
 {
+    /// <summary>
+    /// Builds the effect block for a stored trigger setting (<c>null</c> stays <c>null</c>: the
+    /// trigger is left alone), clamping hand-edited values into range. Invalid combinations
+    /// (e.g. end before start) and unknown modes give <see cref="Off"/>.
+    /// </summary>
+    /// <param name="settings">The setting, or null.</param>
+    /// <returns>The block, or null.</returns>
+    public static TriggerEffectBlock? FromSettings(TriggerEffectSettings? settings)
+    {
+        if (settings is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            byte start = (byte)Math.Clamp(settings.Start, 0, 9);
+            byte end = (byte)Math.Clamp(settings.End, 0, 9);
+            byte force = (byte)Math.Clamp(settings.Force, 0, 8);
+            byte frequency = (byte)Math.Clamp(settings.Frequency, 0, 255);
+            byte snapForce = (byte)Math.Clamp(settings.SnapForce, 0, 8);
+            byte firstFoot = (byte)Math.Clamp(settings.FirstFoot, 0, 6);
+            byte secondFoot = (byte)Math.Clamp(settings.SecondFoot, 0, 7);
+            byte amplitudeB = (byte)Math.Clamp(settings.AmplitudeB, 0, 7);
+            byte period = (byte)Math.Clamp(settings.Period, 0, 255);
+            byte endStrength = (byte)Math.Clamp(settings.EndStrength, 0, 8);
+            return settings.Mode switch
+            {
+                AutoProfileTriggerMode.Feedback => Feedback(start, force),
+                AutoProfileTriggerMode.Weapon => Weapon(
+                    (byte)Math.Clamp((int)start, 2, 7),
+                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 8), 8),
+                    force),
+                AutoProfileTriggerMode.Vibration => Vibration(start, force, frequency),
+                AutoProfileTriggerMode.Bow => Bow(
+                    start,
+                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 8), 8),
+                    force,
+                    snapForce),
+                AutoProfileTriggerMode.Galloping => Galloping(
+                    start,
+                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
+                    firstFoot,
+                    (byte)Math.Clamp((int)secondFoot, Math.Min((int)firstFoot + 1, 7), 7),
+                    frequency),
+                AutoProfileTriggerMode.Machine => Machine(
+                    start,
+                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
+                    (byte)Math.Clamp((int)force, 0, 7),
+                    amplitudeB,
+                    frequency,
+                    period),
+                AutoProfileTriggerMode.SlopeFeedback => SlopeFeedback(
+                    start,
+                    (byte)Math.Clamp((int)end, Math.Min((int)start + 1, 9), 9),
+                    force,
+                    endStrength),
+                _ => Off()
+            };
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return Off();
+        }
+    }
+
     /// <summary>
     /// Turn the trigger effect off and return the trigger stop to the neutral position.
     /// </summary>

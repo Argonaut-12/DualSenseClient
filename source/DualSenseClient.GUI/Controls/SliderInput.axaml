@@ -10,6 +10,7 @@
             <ControlTemplate>
                 <Grid RowDefinitions="Auto,Auto">
                     <Slider Grid.Row="0"
+                            AutomationProperties.Name="{Binding (AutomationProperties.Name), RelativeSource={RelativeSource TemplatedParent}}"
                             Minimum="{TemplateBinding Minimum}"
                             Maximum="{TemplateBinding Maximum}"
                             Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"

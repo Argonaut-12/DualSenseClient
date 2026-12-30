@@ -32,10 +32,11 @@ namespace DualSenseClient.Controllers.DualSense.Audio;
 /// periodic stutter.
 /// </para>
 /// <para>
-/// USB haptics ride channels 3/4 of a 4-channel WASAPI stream (channel mask
-/// <c>0x33</c> = L/R/LS/RS). The DualSense UAC endpoint only opens 4-channel streams in
-/// exclusive mode, so wired haptics open the endpoint exclusively and fall back to shared
-/// stereo (sound only) when that is refused.
+/// Over USB the haptic pair begins at half the stream's channel count: on Windows the stream
+/// is 8-channel (audio on 1/2, haptics on 5/6), because the 4-channel stream loses the left
+/// actuator; elsewhere it is 4-channel (audio on 1/2, haptics on 3/4). The stream is opened
+/// shared, so other programs keep playing on the controller, then exclusive, then as shared
+/// stereo (sound only).
 /// </para>
 /// </remarks>
 public sealed class DualSenseAudioPlayer : IDisposable
@@ -104,15 +105,19 @@ public sealed class DualSenseAudioPlayer : IDisposable
     };
 
     /// <summary>
-    /// DualSense UAC render endpoint format: 48 kHz quadraphonic 16-bit. The endpoint is a
-    /// UAC1 device that only accepts 16-bit PCM in exclusive mode, and haptics ride
-    /// channels 3/4 (channel mask <c>0x33</c> = FL/FR/BL/BR).
+    /// Channels of the haptics-capable USB stream; the haptic pair begins at half of them.
     /// </summary>
-    private static readonly AudioFormat QuadFormat = new AudioFormat
+    private static readonly int HapticStreamChannels = OperatingSystem.IsWindows() ? 8 : 4;
+
+    /// <summary>
+    /// Haptics-capable DualSense render format: 48 kHz 16-bit, 7.1 on Windows
+    /// (FL/FR/FC/LFE/BL/BR/SL/SR) and quadraphonic elsewhere.
+    /// </summary>
+    private static readonly AudioFormat HapticFormat = new AudioFormat
     {
         Format = SampleFormat.S16,
-        Channels = 4,
-        Layout = ChannelLayout.Quad,
+        Channels = HapticStreamChannels,
+        Layout = OperatingSystem.IsWindows() ? ChannelLayout.Surround71 : ChannelLayout.Quad,
         SampleRate = SampleRate
     };
 
@@ -221,10 +226,10 @@ public sealed class DualSenseAudioPlayer : IDisposable
     private AudioPlaybackDevice? _usbDevice;
 
     /// <summary>
-    /// Whether the USB stream is 4-channel (audio on channels 1/2, haptics on 3/4) rather
-    /// than the shared stereo fallback.
+    /// Whether the USB stream carries the haptic pair rather than being the shared stereo
+    /// fallback.
     /// </summary>
-    private bool _usbFourChannel;
+    private bool _usbHasHaptics;
 
     /// <summary>
     /// Shared Bluetooth audio conversion pipeline (resample, Opus encode, haptics).
@@ -242,9 +247,9 @@ public sealed class DualSenseAudioPlayer : IDisposable
     private readonly short[] _pcmBlock = new short[BlockSamples];
 
     /// <summary>
-    /// Scratch buffer for the 4-channel (quad) USB representation of one block.
+    /// Scratch buffer for the haptics-capable USB representation of one block.
     /// </summary>
-    private readonly float[] _usbFloatBlock4 = new float[BlockSamples * 2];
+    private readonly float[] _usbHapticBlock = new float[FramesPerBlock * HapticStreamChannels];
 
     /// <summary>
     /// Scratch buffer for the stereo USB fallback when the endpoint has no haptics pair.
@@ -331,6 +336,26 @@ public sealed class DualSenseAudioPlayer : IDisposable
         get
         {
             return _device?.ConnectionType == ConnectionType.Bluetooth;
+        }
+    }
+
+    /// <summary>
+    /// For playback on the actuators alone: the controller's audio route and volumes are left
+    /// as they are, nothing reaches the speaker or headset, and over USB the render endpoint is
+    /// opened although neither is enabled.
+    /// </summary>
+    public bool HapticsOnly { get; set; }
+
+    /// <summary>
+    /// Whether the decoded audio itself is meant to reach the controller's speaker or headset.
+    /// When it is not, the USB audio channels stay silent and the stereo fallback, which has no
+    /// haptic pair, is not used.
+    /// </summary>
+    internal bool IsAudibleOnController
+    {
+        get
+        {
+            return !HapticsOnly && (_playToSpeaker || _playToHeadset);
         }
     }
 
@@ -428,6 +453,24 @@ public sealed class DualSenseAudioPlayer : IDisposable
     }
 
     /// <summary>
+    /// Opens samples already in memory, stopping any current playback.
+    /// </summary>
+    /// <param name="samples">Interleaved 48 kHz stereo floats; not copied.</param>
+    /// <param name="name">The name used in logs.</param>
+    public void OpenSamples(float[] samples, string name)
+    {
+        Stop();
+        SeekableAudioSource source = new SeekableAudioSource(samples, name);
+        lock (_sync)
+        {
+            _source?.Dispose();
+            _source = source;
+            Duration = source.Duration;
+            Position = TimeSpan.Zero;
+        }
+    }
+
+    /// <summary>
     /// Re-applies the output toggles, volumes, and render targets. Safe to call while
     /// playing: enabled targets are (re)created and primed, disabled ones are stopped.
     /// </summary>
@@ -466,7 +509,7 @@ public sealed class DualSenseAudioPlayer : IDisposable
                 _device.AudioLane.TryEnter(this, Priority);
                 _laneActive = _device.AudioLane.IsActive(this);
                 _laneActivation = _device.AudioLane.ActivationVersion;
-                _device.AudioLane.SetAudioOutput(this, OutputControl, _speakerVolume, HeadphoneVolume);
+                ApplyRoute();
             }
 
             _cts = new CancellationTokenSource();
@@ -509,6 +552,11 @@ public sealed class DualSenseAudioPlayer : IDisposable
         Pause();
         lock (_sync)
         {
+            if (HapticsOnly)
+            {
+                StopRenderTargets();
+            }
+
             _source?.Dispose();
             _source = null;
             Position = TimeSpan.Zero;
@@ -698,10 +746,11 @@ public sealed class DualSenseAudioPlayer : IDisposable
             float softwareGain = _device?.AudioLane.SoftwareGain ?? 1f;
             if (_usbQueue is not null)
             {
-                if (_usbFourChannel)
+                if (_usbHasHaptics)
                 {
-                    ToUsbFourChannel(_floatBlock, _usbFloatBlock4, softwareGain, _playToHaptics ? _hapticStrength : 0f);
-                    _usbQueue.AddSamples(_usbFloatBlock4);
+                    ToUsbHapticChannels(_floatBlock, _usbHapticBlock, IsAudibleOnController ? softwareGain : 0f,
+                        _playToHaptics ? _hapticStrength : 0f);
+                    _usbQueue.AddSamples(_usbHapticBlock);
                 }
                 else
                 {
@@ -757,10 +806,21 @@ public sealed class DualSenseAudioPlayer : IDisposable
             return;
         }
 
-        _device.AudioLane.SetAudioOutput(this, OutputControl, _speakerVolume, HeadphoneVolume);
+        ApplyRoute();
         if (IsPlaying && IsBluetooth)
         {
             SendBluetoothPrime();
+        }
+    }
+
+    /// <summary>
+    /// Routes the controller's audio output for this player, unless it must be left alone.
+    /// </summary>
+    private void ApplyRoute()
+    {
+        if (!HapticsOnly)
+        {
+            _device!.AudioLane.SetAudioOutput(this, OutputControl, _speakerVolume, HeadphoneVolume);
         }
     }
 
@@ -819,7 +879,7 @@ public sealed class DualSenseAudioPlayer : IDisposable
         }
 
         _laneActive = true;
-        _device.AudioLane.SetAudioOutput(this, OutputControl, _speakerVolume, HeadphoneVolume);
+        ApplyRoute();
         if (!IsBluetooth)
         {
             return false;
@@ -835,6 +895,11 @@ public sealed class DualSenseAudioPlayer : IDisposable
     /// </summary>
     private SetStateData CreateAudioState()
     {
+        if (HapticsOnly)
+        {
+            return new SetStateData();
+        }
+
         return new SetStateData
         {
             ValidFlag0 = ValidFlags.AllowSpeakerVolume | ValidFlags.AllowHeadphoneVolume | ValidFlags.AllowAudioControl,
@@ -916,7 +981,7 @@ public sealed class DualSenseAudioPlayer : IDisposable
 
             if (_device is not null
                 && _device.ConnectionType == ConnectionType.Usb
-                && (_playToSpeaker || _playToHeadset))
+                && (_playToSpeaker || _playToHeadset || _playToHaptics || HapticsOnly))
             {
                 OpenUsbTarget();
             }
@@ -925,12 +990,11 @@ public sealed class DualSenseAudioPlayer : IDisposable
 
     /// <summary>
     /// Opens the controller render endpoint for USB playback. The DualSense UAC endpoint is
-    /// natively 4-channel (audio on 1/2, haptics on 3/4), so the stream is always
-    /// quadraphonic — a stereo stream would be up-mixed by the host (or miniaudio) into the
-    /// haptic channels, vibrating the controller even with haptics disabled. Channels 3/4
-    /// are zeroed in <see cref="ToUsbFourChannel"/> whenever haptics are off. Haptics
-    /// prefer the exact 4-channel 48 kHz format in exclusive mode; sound-only playback
-    /// prefers shared quadraphonic, falling back to shared stereo when both are refused.
+    /// natively 4-channel, so the stream always carries the haptic pair — a stereo stream
+    /// would be up-mixed by the host (or miniaudio) into the haptic channels, vibrating the
+    /// controller even with haptics disabled. The pair is zeroed in
+    /// <see cref="ToUsbHapticChannels"/> whenever haptics are off. The stream is opened shared
+    /// first, then exclusive, falling back to shared stereo when both are refused.
     /// </summary>
     private void OpenUsbTarget()
     {
@@ -943,38 +1007,35 @@ public sealed class DualSenseAudioPlayer : IDisposable
                 return;
             }
 
-            if (_playToHaptics)
+            foreach (MiniAudioDeviceConfig? config in new MiniAudioDeviceConfig?[]
+                     {
+                         null, CreateExclusiveConfig()
+                     })
             {
                 try
                 {
-                    _usbFourChannel = true;
-                    OpenUsbDevice(endpoint.Value, QuadFormat, CreateExclusiveQuadConfig(), true);
+                    _usbHasHaptics = true;
+                    OpenUsbDevice(endpoint.Value, HapticFormat, config, true);
+                    LeaveRumbleMode(_device!, _playToHaptics);
                     return;
                 }
                 catch (Exception ex)
                 {
                     DisposeUsbTarget();
-                    _log.Debug("Exclusive quadraphonic stream unavailable; USB haptics need "
-                               + "\"Allow applications to take exclusive control\" on the DualSense in Windows "
-                               + "Sound settings — trying a shared quadraphonic stream", ex);
+                    _log.Debug($"{(config is null ? "Shared" : "Exclusive")} {HapticStreamChannels}-channel stream unavailable", ex);
                 }
             }
 
-            try
+            // Stereo has no haptic pair: haptics without speaker or headset would only be heard.
+            if (!IsAudibleOnController)
             {
-                _usbFourChannel = true;
-                OpenUsbDevice(endpoint.Value, QuadFormat, null, true);
+                _log.Warning("No multichannel stream on the DualSense endpoint; haptics over USB are unavailable");
                 return;
             }
-            catch (Exception ex)
-            {
-                DisposeUsbTarget();
-                _log.Debug("Shared quadraphonic stream unavailable; falling back to shared "
-                           + "stereo — haptics may pulse with the audio because the host up-mixes stereo "
-                           + "into the haptic channels", ex);
-            }
 
-            _usbFourChannel = false;
+            _log.Debug("Falling back to shared stereo — haptics may pulse with the audio because the host "
+                       + "up-mixes stereo into the haptic channels");
+            _usbHasHaptics = false;
             OpenUsbDevice(endpoint.Value, StereoFormat, null, false);
         }
         catch (Exception ex)
@@ -985,13 +1046,36 @@ public sealed class DualSenseAudioPlayer : IDisposable
     }
 
     /// <summary>
+    /// After a classic rumble report a USB pad ignores the haptic channels until it receives
+    /// an output report without the rumble bits; this sends one.
+    /// </summary>
+    /// <param name="device">The controller about to receive haptics.</param>
+    /// <param name="haptics">Whether haptics are enabled.</param>
+    internal static void LeaveRumbleMode(DualSenseDevice device, bool haptics)
+    {
+        if (!haptics || device.ConnectionType != ConnectionType.Usb)
+        {
+            return;
+        }
+
+        try
+        {
+            device.SendOutputState(new SetStateData());
+        }
+        catch (HidException ex)
+        {
+            _log.Error("Failed to take the controller out of rumble mode; haptics may stay silent", ex);
+        }
+    }
+
+    /// <summary>
     /// Initializes a USB render device, its queue, and its player, pre-rolling the queue
     /// and starting the device.
     /// </summary>
-    private void OpenUsbDevice(DeviceInfo endpoint, AudioFormat format, MiniAudioDeviceConfig? config, bool fourChannel)
+    private void OpenUsbDevice(DeviceInfo endpoint, AudioFormat format, MiniAudioDeviceConfig? config, bool hasHaptics)
     {
         (_usbDevice, _usbQueue, _usbPlayer) = CreateRenderTarget(_engine, endpoint, format, config);
-        PrimeQueue(_usbQueue, fourChannel, true);
+        PrimeQueue(_usbQueue, hasHaptics, true);
         _usbPlayer.Play();
         _usbDevice.Start();
     }
@@ -1017,7 +1101,7 @@ public sealed class DualSenseAudioPlayer : IDisposable
     /// decoded audio so the device starts with real data instead of silence. Advances the
     /// source cursor, so it is only used while the writer loop is not running.
     /// </summary>
-    private void PrimeQueue(QueueDataProvider queue, bool fourChannel, bool controllerAudio)
+    private void PrimeQueue(QueueDataProvider queue, bool hasHaptics, bool controllerAudio)
     {
         float softwareGain = controllerAudio ? _device?.AudioLane.SoftwareGain ?? 1f : 1f;
         for (int i = 0; i < PrerollBlocks && _source is not null; i++)
@@ -1033,10 +1117,11 @@ public sealed class DualSenseAudioPlayer : IDisposable
                 Array.Clear(_floatBlock, read, BlockSamples - read);
             }
 
-            if (fourChannel)
+            if (hasHaptics)
             {
-                ToUsbFourChannel(_floatBlock, _usbFloatBlock4, softwareGain, _playToHaptics ? _hapticStrength : 0f);
-                queue.AddSamples(_usbFloatBlock4);
+                ToUsbHapticChannels(_floatBlock, _usbHapticBlock, IsAudibleOnController ? softwareGain : 0f,
+                    _playToHaptics ? _hapticStrength : 0f);
+                queue.AddSamples(_usbHapticBlock);
             }
             else if (controllerAudio)
             {
@@ -1052,9 +1137,9 @@ public sealed class DualSenseAudioPlayer : IDisposable
 
     /// <summary>
     /// SoundFlow device config that opens a WASAPI exclusive stream with no automatic
-    /// SRC, asserting the exact quadraphonic 16-bit format the DualSense endpoint needs.
+    /// SRC, asserting the exact multichannel 16-bit format requested.
     /// </summary>
-    private static MiniAudioDeviceConfig CreateExclusiveQuadConfig()
+    private static MiniAudioDeviceConfig CreateExclusiveConfig()
     {
         return new MiniAudioDeviceConfig
         {
@@ -1100,7 +1185,7 @@ public sealed class DualSenseAudioPlayer : IDisposable
         _usbPlayer?.Dispose();
         _usbPlayer = null;
         _usbQueue = null;
-        _usbFourChannel = false;
+        _usbHasHaptics = false;
     }
 
     /// <summary>
@@ -1153,23 +1238,26 @@ public sealed class DualSenseAudioPlayer : IDisposable
     }
 
     /// <summary>
-    /// Expands a stereo float block into a 4-channel float USB stream: channels 1/2 carry
-    /// the audio at the lane's software gain, channels 3/4 carry the unmodified audio
-    /// scaled by the current strength — or silence when haptics are disabled.
+    /// Expands a stereo float block into the haptics-capable USB stream: channels 1/2 carry
+    /// the audio at the lane's software gain, the pair starting at half the channel count
+    /// carries the unmodified audio scaled by the current strength (silence when haptics are
+    /// disabled), and every other channel is zero.
     /// </summary>
     /// <param name="stereo">The 512-frame stereo source block.</param>
-    /// <param name="quad">The 512-frame four-channel target block.</param>
+    /// <param name="output">The 512-frame target block; its length sets the channel count.</param>
     /// <param name="gain">The lane's software gain (0-8).</param>
     /// <param name="hapticStrength">The haptic strength multiplier, or zero when disabled.</param>
-    internal static void ToUsbFourChannel(ReadOnlySpan<float> stereo, Span<float> quad, float gain, float hapticStrength)
+    internal static void ToUsbHapticChannels(ReadOnlySpan<float> stereo, Span<float> output, float gain, float hapticStrength)
     {
+        int channels = output.Length / FramesPerBlock;
+        output.Clear();
         for (int f = 0; f < FramesPerBlock; f++)
         {
-            int o = f * 4;
-            quad[o] = DualSenseBtAudioPipeline.ApplySoftwareGain(stereo[f * 2], gain);
-            quad[o + 1] = DualSenseBtAudioPipeline.ApplySoftwareGain(stereo[f * 2 + 1], gain);
-            quad[o + 2] = stereo[f * 2] * hapticStrength;
-            quad[o + 3] = stereo[f * 2 + 1] * hapticStrength;
+            int o = f * channels;
+            output[o] = DualSenseBtAudioPipeline.ApplySoftwareGain(stereo[f * 2], gain);
+            output[o + 1] = DualSenseBtAudioPipeline.ApplySoftwareGain(stereo[f * 2 + 1], gain);
+            output[o + channels / 2] = stereo[f * 2] * hapticStrength;
+            output[o + channels / 2 + 1] = stereo[f * 2 + 1] * hapticStrength;
         }
     }
 

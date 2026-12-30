@@ -1,3 +1,4 @@
+using DualSenseClient.Controllers.DualSense.Audio;
 using DualSenseClient.Controllers.Devices;
 using DualSenseClient.Settings.Sections;
 
@@ -49,6 +50,17 @@ public sealed class SpecialActionEngineRegistry : IDisposable
     public Func<DualSenseDevice, ISpecialActionSoundPlayer>? SoundPlayerFactory { get; set; }
 
     /// <summary>
+    /// Creates the player used by <see cref="SpecialActionTypes.PlayHaptics"/> actions.
+    /// Applied to every engine created by this registry.
+    /// </summary>
+    public Func<DualSenseDevice, IHapticPatternPlayer>? PatternPlayerFactory { get; set; }
+
+    /// <summary>
+    /// Resolves a haptic pattern by identifier. Applied to every engine created by this registry.
+    /// </summary>
+    public Func<Guid, HapticPattern?>? PatternProvider { get; set; }
+
+    /// <summary>
     /// Gets the engine for a controller, creating it on first use with the current
     /// configuration and providers.
     /// </summary>
@@ -64,7 +76,9 @@ public sealed class SpecialActionEngineRegistry : IDisposable
             engine = new SpecialActionEngine
             {
                 ProfileProvider = ProfileProvider,
-                SoundPlayerFactory = SoundPlayerFactory
+                SoundPlayerFactory = SoundPlayerFactory,
+                PatternPlayerFactory = PatternPlayerFactory,
+                PatternProvider = PatternProvider
             };
             engine.UpdateActions(_actions);
             engine.TouchpadActionsEnabled = !_touchpadActionsSuspended.Contains(device);

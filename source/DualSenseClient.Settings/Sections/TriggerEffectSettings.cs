@@ -70,8 +70,8 @@ public enum AutoProfileTriggerMode
 }
 
 /// <summary>
-/// A custom adaptive trigger effect stored on an auto profile rule.
-/// A <c>null</c> rule slot leaves the trigger unchanged; a setting with
+/// A custom adaptive trigger effect stored on an auto profile rule or a profile.
+/// A <c>null</c> slot leaves the trigger unchanged; a setting with
 /// <see cref="AutoProfileTriggerMode.Off"/> explicitly clears the effect.
 /// </summary>
 public class TriggerEffectSettings
@@ -141,4 +141,9 @@ public class TriggerEffectSettings
     /// </summary>
     [JsonPropertyName("endStrength")]
     public int EndStrength { get; set; } = 8;
+
+    /// <summary>
+    /// Creates a copy.
+    /// </summary>
+    public TriggerEffectSettings Clone() => (TriggerEffectSettings)MemberwiseClone();
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -67,7 +68,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Service storing persistent controller info (custom name, MAC address, device path,
-    /// and bound profile), used to register controllers and apply their bound profiles.
+    /// and bound profile), used to register controllers and apply their profiles.
     /// </summary>
     private readonly ControllerInfoService _controllerService;
 
@@ -139,6 +140,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// Guards against overlapping scans, e.g. a double-click on the scan toggle.
     /// </summary>
     private bool _isScanningInProgress;
+
+    /// <summary>
+    /// Releases controllers off the UI thread: disposal joins the read thread for up to 2 s.
+    /// </summary>
+    private readonly BackgroundDisposer _disposer = new BackgroundDisposer();
+
+    /// <summary>
+    /// Completes when the controllers being released in the background are released.
+    /// </summary>
+    internal Task PendingDisposals
+    {
+        get
+        {
+            return _disposer.Pending;
+        }
+    }
 
     /// <summary>
     /// Creates a new <see cref="MainViewModel"/> wired to the scanner, tracker, and notification service.
@@ -290,6 +307,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _isScanningInProgress = true;
         try
         {
+            // A late disposal resets triggers and rumble, so it must not overlap a new session on the same path.
+            await _disposer.Pending;
             IReadOnlyList<IControllerDevice> devices = await Task.Run(() => _scanner.Scan(), token);
 
             await Dispatcher.UIThread.InvokeAsync(() =>
@@ -298,7 +317,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     foreach (IControllerDevice device in devices)
                     {
-                        device.Dispose();
+                        _disposer.Dispose(device);
                     }
 
                     return;
@@ -352,7 +371,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (ControllerItem item in Controllers)
         {
             _tracker.UntrackController(item.Device);
-            item.Device.Dispose();
+            _disposer.Dispose(item.Device);
         }
 
         Controllers.Clear();
@@ -364,7 +383,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Registers a connected controller with the controller info service (so it can be
     /// renamed and assigned a profile), adds it to the list under its stored display name,
-    /// tracks it with the tracker, and applies its bound profile. Called from the UI thread.
+    /// tracks it with the tracker, and applies its active profile. Called from the UI thread.
     /// </summary>
     /// <param name="controller">The controller that just connected.</param>
     private void AddController(IControllerDevice controller)
@@ -380,7 +399,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Applies the stored vibration and haptics options to a newly connected DualSense so
+    /// Applies the stored vibration, haptics, and stick calibration options to a newly connected DualSense so
     /// they take effect before emulation starts and before the customization page is opened.
     /// </summary>
     /// <param name="controller">The controller that just connected.</param>
@@ -390,12 +409,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (controller is DualSenseDevice device)
         {
             device.ApplyVibrationSettings(_controllerService.GetVibrationSettings(key));
+            device.ApplyStickCalibration(_controllerService.GetStickCalibration(key));
         }
     }
 
     /// <summary>
-    /// Looks up the profile used by a connected controller (the profile bound to its MAC
-    /// address, falling back to its HID device path, then to the default profile) and
+    /// Looks up the profile used by a connected controller (a temporary auto profile, else
+    /// the profile bound to its MAC address or HID device path, else the default) and
     /// applies it. Profiles are applied here rather than in the controller device itself.
     /// </summary>
     /// <param name="controller">The controller that just connected.</param>
@@ -443,7 +463,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             if (!IsScanning)
             {
-                controller.Dispose();
+                _disposer.Dispose(controller);
                 return;
             }
 
@@ -460,7 +480,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _ = Task.Run(async () =>
             {
                 await Task.Delay(TimeSpan.FromSeconds(5));
-                ApplyBoundProfile(controller);
+                // Disconnected meanwhile: nothing to re-apply.
+                if (_tracker.Controllers.Contains(controller))
+                {
+                    ApplyBoundProfile(controller);
+                }
             });
         });
     }
@@ -516,7 +540,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     IControllerDevice device = controllerItem.Device;
                     string connectionLabel = controllerItem.ConnectionLabel;
                     _tracker.UntrackController(device);
-                    device.Dispose();
+                    _disposer.Dispose(device);
                     Controllers.RemoveAt(i);
                     string displayName = _controllerService.GetDisplayName(ControllerKey.From(null, e.Info.Path),
                         e.Info.ProductName);
@@ -574,5 +598,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Controllers.Clear();
 
         _tracker.SelectController(null);
+
+        if (!_disposer.Pending.Wait(TimeSpan.FromSeconds(3)))
+        {
+            _log.Warning("Controllers disconnected earlier are still being released");
+        }
     }
 }

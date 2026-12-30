@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DualSenseClient.GUI.ViewModels"
+             xmlns:controls="clr-namespace:DualSenseClient.GUI.Controls"
+             x:Class="DualSenseClient.GUI.Controls.HapticPatternEditor"
+             x:DataType="vm:HapticPatternEditorViewModel">
+    <StackPanel Spacing="8">
+        <TextBlock Text="{DynamicResource CustomizationPage.Haptics.ReadOnly}"
+                   IsVisible="{Binding IsReadOnly}"
+                   FontSize="12"
+                   TextWrapping="Wrap"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Grid ColumnDefinitions="Auto,*"
+              RowDefinitions="*,*"
+              ColumnSpacing="8">
+            <TextBlock Grid.Row="0"
+                       Text="{DynamicResource CustomizationPage.Haptics.Graph.Left}"
+                       FontSize="12"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <TextBlock Grid.Row="1"
+                       Text="{DynamicResource CustomizationPage.Haptics.Graph.Right}"
+                       FontSize="12"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:HapticPatternGraph Grid.Column="1"
+                                         Grid.RowSpan="2"
+                                         Height="80"
+                                         AutomationProperties.Name="{DynamicResource CustomizationPage.Haptics.Graph}"
+                                         Pattern="{Binding Draft}"
+                                         Revision="{Binding Revision}"
+                                         Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                                         LineBrush="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Grid>
+        <TextBlock Text="{Binding TotalText}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        <StackPanel Spacing="8"
+                    IsEnabled="{Binding CanEdit}">
+            <TextBox Text="{Binding Name, Mode=TwoWay}"
+                     AutomationProperties.Name="{DynamicResource CustomizationPage.Haptics.Name}" />
+            <TextBlock Text="{DynamicResource CustomizationPage.Haptics.Repeat}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <controls:SliderInput AutomationProperties.Name="{DynamicResource CustomizationPage.Haptics.Repeat}"
+                                  Minimum="1"
+                                  Maximum="20"
+                                  Value="{Binding Repeat, Mode=TwoWay}" />
+            <ItemsControl x:Name="StepList"
+                          ItemsSource="{Binding Steps}" />
+            <Button Content="{DynamicResource CustomizationPage.Haptics.AddStep}"
+                    Command="{Binding AddStepCommand}" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

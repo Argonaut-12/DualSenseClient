@@ -7,11 +7,12 @@ namespace DualSenseClient.Core.Utilities;
 /// Raises the Windows multimedia timer resolution to 1 ms while the audio writer runs so
 /// that <see cref="System.Threading.Thread.Sleep"/> pacing of Bluetooth reports is accurate.
 /// Windows defaults to ~15.6 ms timing granularity, which would otherwise stretch each
-/// 10 ms writer tick and slow report delivery.
+/// 10 ms writer tick and slow report delivery. A USB/IP session holds it too while a host is
+/// attached, so that the 1 ms timers pacing the virtual controller's endpoints keep their cadence.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Reference counted so multiple players can share the process-wide timing request and the
+/// Reference counted so multiple players and sessions can share the process-wide timing request and the
 /// default resolution is restored when the last one stops.
 /// </para>
 /// <para>

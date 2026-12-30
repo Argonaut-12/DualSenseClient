@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace DualSenseClient.Settings.Sections;
@@ -29,6 +30,11 @@ public static class SpecialActionTypes
     /// actuators with the audio.
     /// </summary>
     public const string PlaySound = "PlaySound";
+
+    /// <summary>
+    /// Plays a haptic pattern. Skipped when the action also plays a sound.
+    /// </summary>
+    public const string PlayHaptics = "PlayHaptics";
 
     /// <summary>
     /// Shows the controller's current battery charge on the lightbar: the lightbar is set
@@ -157,6 +163,13 @@ public class HapticsSettings
     /// </summary>
     [JsonPropertyName("strength")]
     public int Strength { get; set; } = 100;
+
+    /// <summary>
+    /// The haptic pattern of a <see cref="SpecialActionTypes.PlayHaptics"/> effect, or null.
+    /// </summary>
+    [JsonPropertyName("pattern")]
+    [JsonConverter(typeof(LenientGuidConverter))]
+    public Guid? Pattern { get; set; }
 }
 
 /// <summary>
@@ -427,4 +440,36 @@ public class SpecialAction
     /// </summary>
     [JsonPropertyName("controllers")]
     public List<string> EnabledControllers { get; set; } = [];
+}
+
+/// <summary>
+/// Reads an identifier, giving null for anything else, so a hand-edited value does not lose
+/// the action list.
+/// </summary>
+internal sealed class LenientGuidConverter : JsonConverter<Guid?>
+{
+    /// <inheritdoc/>
+    public override Guid? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            return Guid.TryParse(reader.GetString(), out Guid id) ? id : null;
+        }
+
+        reader.Skip();
+        return null;
+    }
+
+    /// <inheritdoc/>
+    public override void Write(Utf8JsonWriter writer, Guid? value, JsonSerializerOptions options)
+    {
+        if (value is { } id)
+        {
+            writer.WriteStringValue(id);
+        }
+        else
+        {
+            writer.WriteNullValue();
+        }
+    }
 }

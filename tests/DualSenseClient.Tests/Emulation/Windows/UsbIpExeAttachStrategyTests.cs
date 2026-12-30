@@ -267,6 +267,26 @@ public sealed class UsbIpExeAttachStrategyTests
         Assert.That(path, Is.EqualTo(firstExePath));
     }
 
+    [Test]
+    public void BuildSearchDirectories_SearchesProgramFilesBeforePath()
+    {
+        Dictionary<string, string> environment = new Dictionary<string, string>
+        {
+            ["ProgramFiles"] = "pf",
+            ["ProgramFiles(x86)"] = "pf86",
+            ["LOCALAPPDATA"] = "local",
+            ["PATH"] = "first;\"second\""
+        };
+
+        List<string> directories = UsbIpExeAttachStrategy.BuildSearchDirectories(name => environment.GetValueOrDefault(name));
+
+        Assert.That(directories, Is.EqualTo(new[]
+        {
+            Path.Combine("pf", "usbip-win2"), Path.Combine("pf86", "usbip-win2"), Path.Combine("pf", "USBip"), "first", "second",
+            Path.Combine("local", "Programs", "usbip-win2")
+        }));
+    }
+
     private string CreateFakeUsbIpExe()
     {
         string path = Path.Combine(_searchDirectory, "usbip.exe");

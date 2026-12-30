@@ -269,6 +269,11 @@ public sealed class EmulationPageViewModelTests
         public Profile? GetActiveProfile(DualSenseDevice device) => null;
 
         /// <inheritdoc/>
+        public void SetTemporaryProfile(DualSenseDevice device, string? profileName)
+        {
+        }
+
+        /// <inheritdoc/>
         public void Activate(DualSenseDevice device)
         {
         }

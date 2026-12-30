@@ -37,6 +37,9 @@ public sealed class FakeAttachStrategy : IUsbIpAttachStrategy, IDisposable
     public Exception? DetachExceptionToThrow { get; set; }
 
     /// <summary>Number of times <see cref="Dispose"/> was called.</summary>
+    /// <summary>Runs inside every detach after it was recorded; lets a test park the detaching thread.</summary>
+    public Action? OnDetach { get; set; }
+
     public int DisposeCount { get; private set; }
 
     /// <summary>Number of <see cref="TryAttach"/> calls so far.</summary>
@@ -111,6 +114,8 @@ public sealed class FakeAttachStrategy : IUsbIpAttachStrategy, IDisposable
         {
             _detachCalls.Add(new RecordedDetachCall(busId));
         }
+
+        OnDetach?.Invoke();
 
         if (DetachExceptionToThrow != null)
         {

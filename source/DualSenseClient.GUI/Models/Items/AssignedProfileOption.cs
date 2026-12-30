@@ -30,4 +30,10 @@ public sealed class AssignedProfileOption
         Name = name;
         LightbarBrush = new SolidColorBrush(Color.FromRgb(red, green, blue));
     }
+
+    /// <summary>
+    /// What a screen reader announces for this item in a list.
+    /// </summary>
+    /// <returns>The label shown for it.</returns>
+    public override string ToString() => Name;
 }

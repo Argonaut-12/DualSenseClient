@@ -36,4 +36,11 @@ public class Settings
     /// </summary>
     [JsonPropertyName("update")]
     public UpdateSettings Update { get; set; } = new UpdateSettings();
+
+    /// <summary>
+    /// Gets or sets the instance IDs of the controllers the user chose to hide (Windows).
+    /// They are shown again on exit and hidden again at the next start.
+    /// </summary>
+    [JsonPropertyName("hiddenControllers")]
+    public List<string> HiddenControllers { get; set; } = new List<string>();
 }

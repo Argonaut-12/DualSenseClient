@@ -190,16 +190,7 @@ public sealed class TrayIconService
     /// <summary>
     /// Shows and activates the main window, restoring it if it was minimized.
     /// </summary>
-    private void ShowWindow()
-    {
-        if (_mainWindow.WindowState == WindowState.Minimized)
-        {
-            _mainWindow.WindowState = WindowState.Normal;
-        }
-
-        _mainWindow.Show();
-        _mainWindow.Activate();
-    }
+    private void ShowWindow() => App.ShowWindow(_mainWindow);
 
     /// <summary>
     /// Exits the application. The window's close handler lets the close through once
@@ -364,7 +355,7 @@ public sealed class TrayIconService
 
     /// <summary>
     /// Builds the profile submenu for a controller. The profile the controller is
-    /// currently using (its bound profile, or the default when unbound) is checked;
+    /// currently using (its active profile) is checked;
     /// choosing a profile binds it to the controller and applies it.
     /// </summary>
     private NativeMenu BuildProfilesMenu(ControllerItem item)

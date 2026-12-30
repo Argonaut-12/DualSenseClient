@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
+using DualSenseClient.GUI.Services;
 using DualSenseClient.Settings.Sections;
 
 namespace DualSenseClient.GUI.Views;
@@ -19,7 +20,7 @@ namespace DualSenseClient.GUI.Views;
 /// <see cref="Placement"/> and reverses the animation when closing.
 /// Auto-close timing is owned by <see cref="Services.INotificationPopupService"/>.
 /// </summary>
-public partial class NotificationPopupWindow : Window
+public partial class NotificationPopupWindow : Window, IPopupWindow
 {
     /// <summary>
     /// Distance in pixels from the working area edges.

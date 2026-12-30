@@ -1161,7 +1161,7 @@ public class SpecialActionEngineTests
     {
         (DualSenseDevice device, _, SpecialActionEngine engine) = CreateWired();
         SpecialAction action = CreateAction(ButtonType.L1, ButtonType.R1);
-        action.HoldTimeMs = 200;
+        action.HoldTimeMs = 500;
         engine.UpdateActions([action]);
         int executions = 0;
         engine.ActionExecuted += (_, _) => executions++;
@@ -1171,7 +1171,7 @@ public class SpecialActionEngineTests
         Thread.Sleep(50);
         FeedReport(device, CreateReport(ButtonType.L1));
         FeedReport(device, CreateReport());
-        Thread.Sleep(400);
+        Thread.Sleep(600);
         Assert.That(executions, Is.EqualTo(0));
 
         // A fresh exact hold runs the full duration again.
@@ -1187,7 +1187,7 @@ public class SpecialActionEngineTests
     {
         (DualSenseDevice device, _, SpecialActionEngine engine) = CreateWired();
         SpecialAction action = CreateAction(ButtonType.L1, ButtonType.R1);
-        action.HoldTimeMs = 200;
+        action.HoldTimeMs = 500;
         engine.UpdateActions([action]);
         int executions = 0;
         engine.ActionExecuted += (_, _) => executions++;
@@ -1196,12 +1196,12 @@ public class SpecialActionEngineTests
         FeedReport(device, CreateReport(ButtonType.L1, ButtonType.R1));
         Thread.Sleep(100);
         FeedReport(device, CreateReport(ButtonType.L1, ButtonType.R1, ButtonType.Triangle));
-        Thread.Sleep(400);
+        Thread.Sleep(600);
         Assert.That(executions, Is.EqualTo(0));
 
         // Releasing the extra button restarts the hold from scratch.
         FeedReport(device, CreateReport(ButtonType.L1, ButtonType.R1));
-        Thread.Sleep(150);
+        Thread.Sleep(200);
         Assert.That(executions, Is.EqualTo(0));
         Assert.That(WaitUntil(() => executions == 1), Is.True, "Action did not fire after the restarted hold");
 
@@ -1551,6 +1551,137 @@ public class SpecialActionEngineTests
         Assert.That(hid.Writes, Has.Count.EqualTo(2));
         Assert.That(hid.Writes[^1][45], Is.EqualTo(0x01));
 
+        engine.Dispose();
+        device.Dispose();
+    }
+
+    private sealed class FakePatternPlayer : DualSenseClient.Controllers.DualSense.Audio.IHapticPatternPlayer
+    {
+        public event EventHandler? Finished
+        {
+            add { }
+            remove { }
+        }
+
+        public List<(string Name, int Strength)> Played { get; } = new List<(string, int)>();
+
+        public int StopCount { get; private set; }
+
+        public bool Disposed { get; private set; }
+
+        public bool IsPlaying
+        {
+            get
+            {
+                return Played.Count > StopCount;
+            }
+        }
+
+        public void Play(HapticPattern pattern, int strength) => Played.Add((pattern.Name, strength));
+
+        public void Stop() => StopCount++;
+
+        public void Dispose() => Disposed = true;
+    }
+
+    private static readonly Guid KnownPattern = Guid.NewGuid();
+
+    private static SpecialAction CreatePatternAction(Guid? pattern, bool applyWhileHeld, params SpecialActionEffect[] more)
+    {
+        SpecialAction action = CreateSoundAction(null, applyWhileHeld);
+        action.Effects =
+        [
+            new SpecialActionEffect
+            {
+                Type = SpecialActionTypes.PlayHaptics,
+                Haptics = new HapticsSettings
+                {
+                    Pattern = pattern,
+                    Strength = 70
+                }
+            },
+            .. more
+        ];
+        return action;
+    }
+
+    private static FakePatternPlayer WirePatterns(SpecialActionEngine engine)
+    {
+        FakePatternPlayer player = new FakePatternPlayer();
+        engine.PatternPlayerFactory = _ => player;
+        engine.PatternProvider = id => id == KnownPattern
+            ? new HapticPattern
+            {
+                Name = "known"
+            }
+            : null;
+        return player;
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void PlayHaptics_PlaysThePattern_AndStopsOnReleaseWhenHeld(bool applyWhileHeld)
+    {
+        (DualSenseDevice device, _, SpecialActionEngine engine) = CreateWired();
+        FakePatternPlayer player = WirePatterns(engine);
+        engine.UpdateActions([CreatePatternAction(KnownPattern, applyWhileHeld)]);
+
+        FeedReport(device, CreateReport());
+        FeedReport(device, CreateReport(ButtonType.L1, ButtonType.R1));
+        FeedReport(device, CreateReport());
+
+        Assert.That(player.Played, Is.EqualTo(new[]
+        {
+            ("known", 70)
+        }));
+        Assert.That(player.StopCount, Is.EqualTo(applyWhileHeld ? 1 : 0));
+
+        engine.Dispose();
+        Assert.That(player.Disposed, Is.True);
+        device.Dispose();
+    }
+
+    [Test]
+    public void PlayHaptics_UnknownOrMissingPattern_DoesNothing([Values] bool missing)
+    {
+        (DualSenseDevice device, _, SpecialActionEngine engine) = CreateWired();
+        FakePatternPlayer player = WirePatterns(engine);
+        engine.UpdateActions([CreatePatternAction(missing ? null : Guid.NewGuid(), false)]);
+
+        FeedReport(device, CreateReport());
+        FeedReport(device, CreateReport(ButtonType.L1, ButtonType.R1));
+
+        Assert.That(player.Played, Is.Empty);
+        engine.Dispose();
+        device.Dispose();
+    }
+
+    [Test]
+    public void PlayHaptics_WithASoundInTheSameAction_IsSkipped()
+    {
+        (DualSenseDevice device, _, SpecialActionEngine engine) = CreateWired();
+        FakePatternPlayer patterns = WirePatterns(engine);
+        FakeSoundPlayer sound = new FakeSoundPlayer();
+        engine.SoundPlayerFactory = _ => sound;
+        engine.UpdateActions([
+            CreatePatternAction(KnownPattern, false, new SpecialActionEffect
+            {
+                Type = SpecialActionTypes.PlaySound,
+                Sound = new SoundSettings
+                {
+                    Path = "beep.mp3"
+                }
+            })
+        ]);
+
+        FeedReport(device, CreateReport());
+        FeedReport(device, CreateReport(ButtonType.L1, ButtonType.R1));
+
+        Assert.That(sound.PlayedPaths, Is.EqualTo(new[]
+        {
+            "beep.mp3"
+        }));
+        Assert.That(patterns.Played, Is.Empty);
         engine.Dispose();
         device.Dispose();
     }
@@ -2438,7 +2569,7 @@ public class SpecialActionEngineTests
     {
         (DualSenseDevice device, _, SpecialActionEngine engine) = CreateWired();
         SpecialAction action = CreateGestureAction(TouchpadGestures.SwipeRight);
-        action.HoldTimeMs = 200;
+        action.HoldTimeMs = 500;
         engine.UpdateActions([action]);
         int executions = 0;
         engine.ActionExecuted += (_, _) => executions++;
@@ -2446,7 +2577,7 @@ public class SpecialActionEngineTests
         SwipeRight(device);
         Thread.Sleep(50);
         LiftFinger(device);
-        Thread.Sleep(400);
+        Thread.Sleep(600);
 
         Assert.That(executions, Is.EqualTo(0));
 

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using Avalonia.Threading;
+using DualSenseClient.GUI.ViewModels;
 using DualSenseClient.Controllers.DualSense.Audio;
 using DualSenseClient.Controllers.Emulation;
 using SoundFlow.Abstracts;
@@ -76,9 +77,19 @@ public partial class CustomizationPageViewModel : ObservableObject
     private readonly SpecialActionService _specialActionService;
 
     /// <summary>
+    /// The haptic patterns.
+    /// </summary>
+    private readonly HapticPatternService _hapticPatternService;
+
+    /// <summary>
     /// Service used for delete confirmations and import/export dialogs.
     /// </summary>
     private readonly IMessageBoxService _messageBox;
+
+    /// <summary>
+    /// Profile export and import.
+    /// </summary>
+    private readonly ProfileTransfer _profileTransfer;
 
     /// <summary>
     /// Tracks the previous device item so its event subscriptions are released on replacement.
@@ -159,6 +170,16 @@ public partial class CustomizationPageViewModel : ObservableObject
     /// (vibration and adaptive triggers), or <c>null</c> when none is selected.
     /// </summary>
     public InputMonitorItem? MonitorState { get; private set; }
+
+    /// <summary>
+    /// The stick calibration of the selected controller.
+    /// </summary>
+    public StickCalibrationViewModel StickCalibration { get; }
+
+    /// <summary>
+    /// The haptic pattern editor.
+    /// </summary>
+    public HapticPatternsViewModel HapticPatterns { get; }
 
     /// <summary>
     /// The adaptive trigger modes offered by the effect pickers. One shared list so
@@ -332,8 +353,8 @@ public partial class CustomizationPageViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The name of the profile the selected controller is currently using: the bound
-    /// profile, or the default profile when unbound.
+    /// The name of the profile the selected controller is currently using: the temporary
+    /// auto profile, else the bound one, else the default.
     /// </summary>
     private string CurrentUsedProfileName
     {
@@ -670,6 +691,22 @@ public partial class CustomizationPageViewModel : ObservableObject
     ];
 
     /// <summary>
+    /// "Custom" followed by the built-in lightbar presets.
+    /// </summary>
+    public IReadOnlyList<string> LightbarPresetOptions { get; } = LightbarPresets.Names();
+
+    /// <summary>
+    /// Names of the gyro aiming modes, in the order of <see cref="Settings.Sections.GyroAimingMode"/>.
+    /// </summary>
+    public IReadOnlyList<string> GyroModeOptions { get; } =
+    [
+        LocalizationService.GetText("CustomizationPage.Gyro.Mode.Off"),
+        LocalizationService.GetText("CustomizationPage.Gyro.Mode.WhileL2"),
+        LocalizationService.GetText("CustomizationPage.Gyro.Mode.WhileTouchpad"),
+        LocalizationService.GetText("CustomizationPage.Gyro.Mode.Always")
+    ];
+
+    /// <summary>
     /// Dongle polling-rate options for current firmware, in <see cref="DonglePollingRateMode"/> order.
     /// </summary>
     public ObservableCollection<string> DonglePollingRates { get; } = [];
@@ -784,6 +821,16 @@ public partial class CustomizationPageViewModel : ObservableObject
             SelectedProfile = AddProfile(copy);
         }
     }
+
+    /// <summary>
+    /// Exports a profile to the given file.
+    /// </summary>
+    public Task ExportProfile(ProfileEditorItem item, string path) => _profileTransfer.ExportAsync(item.Profile, path);
+
+    /// <summary>
+    /// Imports the profile in the given file and selects it for editing.
+    /// </summary>
+    public Task ImportProfile(string path) => _profileTransfer.ImportAsync(path, profile => SelectedProfile = AddProfile(profile));
 
     // ── Special actions ────────────────────────────────────────
 
@@ -940,6 +987,17 @@ public partial class CustomizationPageViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Reloads the pattern pickers of the special actions.
+    /// </summary>
+    private void OnHapticPatternsSaved(object? sender, EventArgs e)
+    {
+        foreach (SpecialActionItem item in SpecialActions)
+        {
+            item.RefreshHapticPatterns();
+        }
+    }
+
+    /// <summary>
     /// Wraps an action in a new <see cref="SpecialActionItem"/> and subscribes to its
     /// delete request. When <paramref name="controllerId"/> is <c>null</c>, the current
     /// controller's identifier from the page selection is used.
@@ -950,7 +1008,8 @@ public partial class CustomizationPageViewModel : ObservableObject
             action,
             _specialActionService,
             controllerId ?? SpecialActionService.GetControllerId(CurrentKey),
-            HasFullPlayerLedSupport);
+            HasFullPlayerLedSupport,
+            _hapticPatternService);
         item.DeleteRequested += OnSpecialActionDeleteRequested;
         return item;
     }
@@ -972,7 +1031,7 @@ public partial class CustomizationPageViewModel : ObservableObject
 
     /// <summary>
     /// Re-applies a profile to the controller when it is the profile the controller is
-    /// currently using (bound profile, or the default when unbound), so lightbar edits
+    /// currently using (the active profile), so lightbar edits
     /// take effect immediately on the controller.
     /// </summary>
     private void OnProfileChanged(object? sender, EventArgs e)
@@ -997,8 +1056,8 @@ public partial class CustomizationPageViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Applies the profile currently used by the selected controller (bound profile, or the
-    /// default when unbound), so an assignment change takes effect immediately. Only the
+    /// Applies the profile currently used by the selected controller (the active
+    /// profile), so an assignment change takes effect immediately. Only the
     /// controller-side light settings are reapplied.
     /// </summary>
     private void ApplyBoundProfileToController()
@@ -2412,8 +2471,15 @@ public partial class CustomizationPageViewModel : ObservableObject
         _autoProfileService = App.Services.GetRequiredService<AutoProfileService>();
         _specialActionService = App.Services.GetRequiredService<SpecialActionService>();
         _messageBox = App.Services.GetRequiredService<IMessageBoxService>();
+        _profileTransfer = new ProfileTransfer(_profileService, _autoProfileService, _messageBox);
         _emulation = App.Services.GetRequiredService<IEmulationService>();
         _audioApplications = App.Services.GetRequiredService<AudioApplicationService>();
+        StickCalibration = new StickCalibrationViewModel(_controllerService);
+        _hapticPatternService = App.Services.GetRequiredService<HapticPatternService>();
+        AudioEngine audioEngine = App.Services.GetRequiredService<AudioEngine>();
+        HapticPatterns = new HapticPatternsViewModel(_hapticPatternService,
+            device => new HapticPatternPlayer(device, new DualSenseAudioEndpointFinder(audioEngine), audioEngine));
+        HapticPatterns.Saved += OnHapticPatternsSaved;
 
         _emulationSaveTimer = new DispatcherTimer
         {
@@ -2520,6 +2586,8 @@ public partial class CustomizationPageViewModel : ObservableObject
 
         RebuildVibrationModes();
         ApplyStoredVibrationSettings();
+        StickCalibration.Attach(CurrentDualSenseDevice, CurrentKey);
+        HapticPatterns.Attach(CurrentDualSenseDevice);
         OnPropertyChanged(nameof(VibrationEncodingIndex));
         OnPropertyChanged(nameof(MotorPowerLevelEnabled));
         OnPropertyChanged(nameof(RumblePowerReduction));

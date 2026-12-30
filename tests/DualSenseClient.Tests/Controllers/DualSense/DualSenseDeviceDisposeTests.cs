@@ -346,6 +346,88 @@ public class DualSenseDeviceDisposeTests
         });
     }
 
+    /// <summary>
+    /// Asserts that a report stops both motors and clears both adaptive triggers.
+    /// </summary>
+    /// <param name="report">The raw output report.</param>
+    /// <param name="offset">Offset of the output payload within the report.</param>
+    private static void AssertAllEffectsOff(byte[] report, int offset)
+    {
+        byte triggerFlags = (byte)(ValidFlags.AllowLeftTriggerFfb | ValidFlags.AllowRightTriggerFfb);
+        byte[] off = new byte[11];
+        TriggerEffectBuilder.Off().CopyTo(off, 0);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(report[offset] & triggerFlags, Is.EqualTo(triggerFlags), "both triggers must be addressed");
+            Assert.That(report[offset + 2], Is.Zero, "right motor must be switched off");
+            Assert.That(report[offset + 3], Is.Zero, "left motor must be switched off");
+            Assert.That(report.Skip(offset + 10).Take(11), Is.EqualTo(off), "R2 effect must be Off");
+            Assert.That(report.Skip(offset + 21).Take(11), Is.EqualTo(off), "L2 effect must be Off");
+        });
+    }
+
+    [TestCase(ConnectionType.Usb, 1)]
+    [TestCase(ConnectionType.Bluetooth, 3)]
+    public void Dispose_AfterTriggerEffects_ClearsBothTriggers(ConnectionType bus, int offset)
+    {
+        RecordingHidDevice hid = new RecordingHidDevice();
+        DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(bus));
+        device.SetTriggerEffects(TriggerEffectBuilder.Feedback(4, 8), TriggerEffectBuilder.Feedback(4, 8));
+        hid.Writes.Clear();
+
+        device.Dispose();
+
+        Assert.That(hid.Writes, Has.Count.EqualTo(1));
+        AssertAllEffectsOff(hid.Writes[0], offset);
+    }
+
+    [TestCase(ConnectionType.Usb, 1)]
+    [TestCase(ConnectionType.Bluetooth, 3)]
+    public void Dispose_AfterManualVibration_SendsZeroMotors(ConnectionType bus, int offset)
+    {
+        RecordingHidDevice hid = new RecordingHidDevice();
+        DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(bus));
+        device.SetManualVibration(200, 100);
+        hid.Writes.Clear();
+
+        device.Dispose();
+
+        Assert.That(hid.Writes, Has.Count.EqualTo(1));
+        AssertAllEffectsOff(hid.Writes[0], offset);
+    }
+
+    [Test]
+    public void Dispose_BluetoothAfterEarlierStopReports_StillSendsStop()
+    {
+        RecordingHidDevice hid = new RecordingHidDevice();
+        DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(ConnectionType.Bluetooth));
+        device.SetTriggerEffects(TriggerEffectBuilder.Off(), TriggerEffectBuilder.Off());
+        device.SetVibration(0, 0);
+        hid.Writes.Clear();
+
+        device.Dispose();
+
+        Assert.That(hid.Writes, Has.Count.EqualTo(1));
+        AssertAllEffectsOff(hid.Writes[0], 3);
+    }
+
+    [Test]
+    public void Dispose_AfterLinkLoss_DoesNotWrite()
+    {
+        RecordingHidDevice hid = new RecordingHidDevice();
+        DualSenseDevice device = new DualSenseDevice(hid, new StubHidDeviceInfo(ConnectionType.Usb));
+
+        hid.FailReads = true;
+        Assert.That(SpinWait.SpinUntil(() => !device.IsConnected, TimeSpan.FromSeconds(2)), Is.True,
+            "the read loop must observe the dropped link");
+        hid.Writes.Clear();
+
+        device.Dispose();
+
+        Assert.That(hid.Writes, Is.Empty);
+    }
+
     [Test]
     public void OutputMethods_AfterLinkLoss_DoNotWrite()
     {
@@ -494,6 +576,7 @@ public class DualSenseDeviceDisposeTests
         Assert.That(hid.ReadEntered.Task.Wait(TimeSpan.FromSeconds(2)), Is.True);
         device.Dispose();
 
-        Assert.That(hid.ReadReturned, Is.True);
+        Assert.That(SpinWait.SpinUntil(() => hid.ReadReturned, TimeSpan.FromSeconds(2)), Is.True,
+            "closing the HID handle must release the blocked read");
     }
 }

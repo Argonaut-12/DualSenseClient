@@ -52,6 +52,10 @@ Settings are stored per controller and applied automatically on connection. To s
 
 ![Virtual controller emulation options](../assets/images/virtual-controller.png)
 
+## Sticks
+
+The virtual controller receives the sticks with the active profile's [deadzone and sensitivity](profiles.md#sticks) and the physical controller's calibration applied, in every emulated type.
+
 ## Button Remapping
 
 Each emulation mode has its own **mapping editor** where you can rewire physical buttons to different virtual outputs.

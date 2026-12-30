@@ -31,6 +31,10 @@ public class ChangelogTests
         Assert.That(Changelog.SelectLatest([Stable("v1.2.0")], true), Is.Null);
 
     [Test]
+    public void SelectNewer_PreReleaseSuffixInPreviousVersion_StillCompares() =>
+        Assert.That(Changelog.SelectNewer(Mixed(), "v1.2.0-beta (abc1234)", false), Is.Empty);
+
+    [Test]
     public void SelectNewer_Stable_ReturnsNewerStableOnly()
     {
         IReadOnlyList<Changelog.Entry> newer = Changelog.SelectNewer(Mixed(), "v1.0.0 (abc1234)", false);

@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Net;
 using System.Security.Cryptography;
 using DualSenseClient.Logging;
 
@@ -132,9 +131,8 @@ public static class UpdateInstaller
 
     /// <summary>
     /// Verifies <paramref name="filePath"/> against the <c>.sha256</c> sidecar published
-    /// next to the asset. Returns <c>true</c> on match, <c>false</c> on mismatch or when
-    /// the sidecar cannot be fetched, and <c>true</c> only when the sidecar is absent
-    /// (404: older releases without one).
+    /// next to the asset. Returns <c>true</c> only on match; a mismatch, or a sidecar that
+    /// is missing, empty or cannot be fetched, returns <c>false</c>.
     /// </summary>
     public static async Task<bool> VerifyHashAsync(string filePath, string assetUrl, HttpClient? http = null, CancellationToken token = default)
     {
@@ -143,11 +141,6 @@ public static class UpdateInstaller
         {
             string sidecar = await (http ?? _http).GetStringAsync(assetUrl + HashSuffix, token);
             expected = sidecar.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].ToLowerInvariant();
-        }
-        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
-        {
-            _log.Warning($"No {HashSuffix} sidecar for '{assetUrl}'; installing without verification");
-            return true;
         }
         catch (Exception ex)
         {

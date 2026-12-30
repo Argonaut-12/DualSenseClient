@@ -35,7 +35,8 @@
             <!-- Controller illustration -->
             <StackPanel Spacing="10"
                         IsVisible="{Binding HasDevice}">
-                <controls:DualSenseControllerView State="{Binding MonitorState}"
+                <controls:DualSenseControllerView AutomationProperties.AccessibilityView="Raw"
+                                                  State="{Binding MonitorState}"
                                                   SkinName="{Binding SkinName}"
                                                   ShowStats="{Binding ShowStats}"
                                                   MaxWidth="723"
@@ -192,7 +193,8 @@
                                        Content="{DynamicResource DeviceInfoPage.Device.Name}"
                                        IsVisible="{Binding HasDevice}">
                 <ui:FASettingsExpanderItem.Footer>
-                    <TextBox Text="{Binding ControllerName}"
+                    <TextBox AutomationProperties.Name="{DynamicResource DeviceInfoPage.Device.Name}"
+                             Text="{Binding ControllerName}"
                              MaxLength="{x:Static settings:ControllerInfoService.MaxNameLength}"
                              Width="280" />
                 </ui:FASettingsExpanderItem.Footer>
@@ -203,7 +205,8 @@
                                        Description="{DynamicResource DeviceInfoPage.Device.Skin.Description}"
                                        IsVisible="{Binding HasDevice}">
                 <ui:FASettingsExpanderItem.Footer>
-                    <ComboBox ItemsSource="{Binding Skins}"
+                    <ComboBox AutomationProperties.Name="{DynamicResource DeviceInfoPage.Device.Skin}"
+                              ItemsSource="{Binding Skins}"
                               SelectedIndex="{Binding SkinIndex}"
                               MinWidth="220" />
                 </ui:FASettingsExpanderItem.Footer>
@@ -217,7 +220,8 @@
                 <ui:FASettingsExpanderItem.Footer>
                     <StackPanel Orientation="Horizontal"
                                 Spacing="8">
-                        <ComboBox ItemsSource="{Binding AssignedProfileOptions}"
+                        <ComboBox AutomationProperties.Name="{DynamicResource CustomizationPage.AssignedProfile.Title}"
+                                  ItemsSource="{Binding AssignedProfileOptions}"
                                   SelectedIndex="{Binding SelectedAssignedProfileIndex}"
                                   MinWidth="220">
                             <ComboBox.ItemTemplate>
@@ -235,7 +239,8 @@
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>
-                        <Button Command="{Binding ReapplyProfileCommand}"
+                        <Button AutomationProperties.Name="{DynamicResource CustomizationPage.AssignedProfile.Reapply}"
+                                Command="{Binding ReapplyProfileCommand}"
                                 ToolTip.Tip="{DynamicResource CustomizationPage.AssignedProfile.Reapply}"
                                 Padding="6,4">
                             <ic:FluentIcon Icon="Replay"
@@ -252,6 +257,16 @@
                                        IsVisible="{Binding HasDevice}">
                 <ui:FASettingsExpanderItem.Footer>
                     <TextBlock Text="{Binding MonitorState.PollingRateHz, StringFormat={}{0} Hz}"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+                </ui:FASettingsExpanderItem.Footer>
+            </ui:FASettingsExpanderItem>
+
+            <ui:FASettingsExpanderItem IconSource="{icm:SymbolIconSource Symbol=TopSpeed}"
+                                       Content="{DynamicResource DeviceInfoPage.Monitor.Status.ConnectionQuality}"
+                                       IsVisible="{Binding HasDevice}">
+                <ui:FASettingsExpanderItem.Footer>
+                    <TextBlock Text="{Binding MonitorState.ConnectionQualityText}"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center" />
                 </ui:FASettingsExpanderItem.Footer>
@@ -300,7 +315,8 @@
                                        IsVisible="{Binding IsHidingRowVisible}"
                                        IsEnabled="{Binding CanHideController}">
                 <ui:FASettingsExpanderItem.Footer>
-                    <ToggleSwitch IsChecked="{Binding IsControllerHidden}" />
+                    <ToggleSwitch AutomationProperties.Name="{DynamicResource DeviceInfoPage.Hiding.Title}"
+                                  IsChecked="{Binding IsControllerHidden}" />
                 </ui:FASettingsExpanderItem.Footer>
             </ui:FASettingsExpanderItem>
 
@@ -366,7 +382,8 @@
                                        FontSize="12"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
-                        <Button Command="{Binding RefreshCommand}"
+                        <Button AutomationProperties.Name="{DynamicResource DeviceInfoPage.Firmware.Refresh}"
+                                Command="{Binding RefreshCommand}"
                                 ToolTip.Tip="{DynamicResource DeviceInfoPage.Firmware.Refresh}"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
@@ -455,7 +472,8 @@
                                        FontSize="12"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
-                        <Button Command="{Binding RefreshCommand}"
+                        <Button AutomationProperties.Name="{DynamicResource DeviceInfoPage.Dongle.Refresh}"
+                                Command="{Binding RefreshCommand}"
                                 ToolTip.Tip="{DynamicResource DeviceInfoPage.Dongle.Refresh}"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
@@ -469,7 +487,8 @@
                 <ui:FASettingsExpanderItem Content="{DynamicResource DeviceInfoPage.Dongle.AutoRefresh}"
                                            Description="{DynamicResource DeviceInfoPage.Dongle.AutoRefresh.Description}">
                     <ui:FASettingsExpanderItem.Footer>
-                        <ToggleSwitch IsChecked="{Binding AutoRefreshDongleStatus, Mode=TwoWay}" />
+                        <ToggleSwitch AutomationProperties.Name="{DynamicResource DeviceInfoPage.Dongle.AutoRefresh}"
+                                      IsChecked="{Binding AutoRefreshDongleStatus, Mode=TwoWay}" />
                     </ui:FASettingsExpanderItem.Footer>
                 </ui:FASettingsExpanderItem>
                 <ui:FASettingsExpanderItem Content="{DynamicResource DeviceInfoPage.Dongle.Firmware}">

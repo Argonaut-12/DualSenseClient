@@ -24,7 +24,9 @@ Expand **Input Data** to see the live numeric values:
 - Gyroscope X/Y/Z
 - Accelerometer X/Y/Z
 
-The controller's current **polling rate** is shown in its own row on the Device Info page.
+The controller's current **polling rate** is shown in its own row on the Device Info page, followed by [connection quality](settings.md#diagnostics).
+
+The values here are the controller's raw input. [Stick calibration, deadzone and sensitivity](profiles.md#sticks) and [gyro aiming](profiles.md#gyro-aiming) only change what the virtual controller receives.
 
 !!! tip
     Input monitoring is handy for diagnosing stick drift, verifying trigger travel, or confirming that button prompts map correctly in games.

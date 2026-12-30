@@ -137,6 +137,12 @@ public partial class MainWindow : FAAppWindow
     /// </summary>
     private async Task<bool> ShowWhatsNewAsync()
     {
+        // The notes are upstream's; a leftover PendingChangelog must not present them as this build's.
+        if (!UpdateChecker.IsAvailable)
+        {
+            return false;
+        }
+
         try
         {
             UpdateSettings updates = _settingsService.Settings.Update;
@@ -192,7 +198,7 @@ public partial class MainWindow : FAAppWindow
             // The tray hide handler runs after this check at startup, so current
             // visibility alone still reads true on a start-in-tray launch; the
             // setting predicts the imminent hide.
-            bool trayHidden = ui.StartInTray || !IsVisible;
+            bool trayHidden = ui.StartInTray || Program.StartedWithWindows || !IsVisible;
             DonatePromptAction action = DonatePromptPolicy.Decide(
                 deferred, ui.WeeklyDonatePrompt, ui.LastDonatePrompt, today, trayHidden);
             if (action == DonatePromptAction.Defer)

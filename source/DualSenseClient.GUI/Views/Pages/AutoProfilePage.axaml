@@ -37,7 +37,8 @@
                                        IconSource="{icm:SymbolIconSource Symbol=TargetEdit}"
                                        IsExpanded="False">
                     <ui:FASettingsExpander.Footer>
-                        <ToggleSwitch IsChecked="{Binding Enabled, Mode=TwoWay}" />
+                        <ToggleSwitch AutomationProperties.Name="{DynamicResource AutoProfilesPage.General.Title}"
+                                      IsChecked="{Binding Enabled, Mode=TwoWay}" />
                     </ui:FASettingsExpander.Footer>
                 </ui:FASettingsExpander>
 
@@ -59,14 +60,16 @@
                                         Spacing="8"
                                         HorizontalAlignment="Right"
                                         VerticalAlignment="Center">
-                                <Button Command="{Binding AddRuleCommand}"
+                                <Button AutomationProperties.Name="{DynamicResource AutoProfilesPage.Rules.New}"
+                                        Command="{Binding AddRuleCommand}"
                                         ToolTip.Tip="{DynamicResource AutoProfilesPage.Rules.New}"
                                         Padding="6,4">
                                     <ic:FluentIcon Icon="Add"
                                                    IconVariant="Regular"
                                                    IconSize="Size16" />
                                 </Button>
-                                <Button Command="{Binding DeleteRuleCommand}"
+                                <Button AutomationProperties.Name="{DynamicResource AutoProfilesPage.Rules.Delete}"
+                                        Command="{Binding DeleteRuleCommand}"
                                         IsEnabled="{Binding HasSelectedRule}"
                                         ToolTip.Tip="{DynamicResource AutoProfilesPage.Rules.Delete}"
                                         Padding="6,4">
@@ -80,7 +83,8 @@
 
                     <!-- Rule selection -->
                     <ui:FASettingsExpanderItem>
-                        <ComboBox ItemsSource="{Binding Rules}"
+                        <ComboBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Rules.Title}"
+                                  ItemsSource="{Binding Rules}"
                                   SelectedItem="{Binding SelectedRule}"
                                   MinWidth="320"
                                   HorizontalAlignment="Stretch"
@@ -112,7 +116,8 @@
                             <ui:FASettingsExpanderItem Content="{DynamicResource AutoProfilesPage.Name.Title}"
                                                        Description="{DynamicResource AutoProfilesPage.Name.Description}">
                                 <ui:FASettingsExpanderItem.Footer>
-                                    <TextBox Text="{Binding SelectedRuleName}"
+                                    <TextBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Name.Title}"
+                                             Text="{Binding SelectedRuleName}"
                                              Width="280" />
                                 </ui:FASettingsExpanderItem.Footer>
                             </ui:FASettingsExpanderItem>
@@ -120,6 +125,7 @@
                                                        Description="{DynamicResource AutoProfilesPage.Scope.Description}">
                                 <ui:FASettingsExpanderItem.Footer>
                                     <ComboBox x:Name="ScopeCombo"
+                                              AutomationProperties.Name="{DynamicResource AutoProfilesPage.Scope.Title}"
                                               ItemsSource="{Binding MatchScopeOptions}"
                                               SelectedIndex="{Binding SelectedMatchScopeIndex}"
                                               MinWidth="220" />
@@ -131,10 +137,12 @@
                                 <ui:FASettingsExpanderItem.Footer>
                                     <StackPanel Orientation="Horizontal"
                                                 Spacing="8">
-                                        <TextBox Text="{Binding SelectedExePattern}"
+                                        <TextBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Exe.Title}"
+                                                 Text="{Binding SelectedExePattern}"
                                                  ToolTip.Tip="{Binding SelectedExePattern}"
                                                  Width="220" />
-                                        <Button Click="OnBrowseExeClick"
+                                        <Button AutomationProperties.Name="{DynamicResource AutoProfilesPage.Exe.Browse}"
+                                                Click="OnBrowseExeClick"
                                                 ToolTip.Tip="{DynamicResource AutoProfilesPage.Exe.Browse}"
                                                 Padding="6,4"
                                                 VerticalAlignment="Center">
@@ -149,7 +157,8 @@
                                                        Description="{DynamicResource AutoProfilesPage.RuleTitle.Description}"
                                                        IsVisible="{Binding IsTitleVisible}">
                                 <ui:FASettingsExpanderItem.Footer>
-                                    <TextBox Text="{Binding SelectedWindowTitle}"
+                                    <TextBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.RuleTitle.Title}"
+                                             Text="{Binding SelectedWindowTitle}"
                                              Width="280" />
                                 </ui:FASettingsExpanderItem.Footer>
                             </ui:FASettingsExpanderItem>
@@ -178,6 +187,7 @@
                                                        Description="{DynamicResource AutoProfilesPage.Controller.Description}">
                                 <ui:FASettingsExpanderItem.Footer>
                                     <ComboBox x:Name="ControllerCombo"
+                                              AutomationProperties.Name="{DynamicResource AutoProfilesPage.Controller.Title}"
                                               ItemsSource="{Binding ControllerOptions}"
                                               SelectedIndex="{Binding SelectedControllerIndex}"
                                               MinWidth="220" />
@@ -187,6 +197,7 @@
                                                        Description="{DynamicResource AutoProfilesPage.Profile.Description}">
                                 <ui:FASettingsExpanderItem.Footer>
                                     <ComboBox x:Name="ProfileCombo"
+                                              AutomationProperties.Name="{DynamicResource AutoProfilesPage.Profile.Title}"
                                               ItemsSource="{Binding ProfileOptions}"
                                               SelectedIndex="{Binding SelectedProfileIndex}"
                                               MinWidth="220" />
@@ -195,7 +206,8 @@
                             <ui:FASettingsExpanderItem Content="{DynamicResource AutoProfilesPage.Emulation.Title}"
                                                        Description="{DynamicResource AutoProfilesPage.Emulation.Description}">
                                 <ui:FASettingsExpanderItem.Footer>
-                                    <ComboBox ItemsSource="{Binding EmulationOptions}"
+                                    <ComboBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Emulation.Title}"
+                                              ItemsSource="{Binding EmulationOptions}"
                                               SelectedIndex="{Binding SelectedEmulationIndex}"
                                               MinWidth="220" />
                                 </ui:FASettingsExpanderItem.Footer>
@@ -204,7 +216,8 @@
                                                        Description="{DynamicResource EmulationPage.Emulation.DeviceType.Description}"
                                                        IsVisible="{Binding IsDualSenseVariantVisible}">
                                 <ui:FASettingsExpanderItem.Footer>
-                                    <ComboBox ItemsSource="{Binding DualSenseVariantOptions}"
+                                    <ComboBox AutomationProperties.Name="{DynamicResource EmulationPage.Emulation.DeviceType}"
+                                              ItemsSource="{Binding DualSenseVariantOptions}"
                                               SelectedIndex="{Binding SelectedDualSenseVariantIndex}"
                                               MinWidth="220" />
                                 </ui:FASettingsExpanderItem.Footer>
@@ -213,7 +226,8 @@
                                                        Description="{DynamicResource EmulationPage.Emulation.Ds4Variant.Description}"
                                                        IsVisible="{Binding IsDualShock4VariantVisible}">
                                 <ui:FASettingsExpanderItem.Footer>
-                                    <ComboBox ItemsSource="{Binding DualShock4VariantOptions}"
+                                    <ComboBox AutomationProperties.Name="{DynamicResource EmulationPage.Emulation.Ds4Variant}"
+                                              ItemsSource="{Binding DualShock4VariantOptions}"
                                               SelectedIndex="{Binding SelectedDualShock4VariantIndex}"
                                               MinWidth="220" />
                                 </ui:FASettingsExpanderItem.Footer>
@@ -222,7 +236,8 @@
                                                        Description="{DynamicResource AutoProfilesPage.AudioSource.Description}"
                                                        IsVisible="{Binding IsAudioSourceVisible}">
                                 <ui:FASettingsExpanderItem.Footer>
-                                    <ComboBox ItemsSource="{Binding AudioSourceOptions}"
+                                    <ComboBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.AudioSource.Title}"
+                                              ItemsSource="{Binding AudioSourceOptions}"
                                               SelectedIndex="{Binding SelectedAudioSourceIndex}"
                                               MinWidth="220" />
                                 </ui:FASettingsExpanderItem.Footer>
@@ -233,12 +248,14 @@
                                 <ui:FASettingsExpanderItem.Footer>
                                     <StackPanel Orientation="Horizontal"
                                                 Spacing="8">
-                                        <TextBox Text="{Binding AudioAppPath, Mode=OneWay}"
+                                        <TextBox AutomationProperties.Name="{DynamicResource AudioSource.Executable.Title}"
+                                                 Text="{Binding AudioAppPath, Mode=OneWay}"
                                                  IsReadOnly="True"
                                                  PlaceholderText="{DynamicResource AudioSource.Executable.Placeholder}"
                                                  ToolTip.Tip="{Binding AudioAppPath}"
                                                  Width="220" />
-                                        <Button Click="OnBrowseAudioAppClick"
+                                        <Button AutomationProperties.Name="{DynamicResource AudioSource.Executable.Browse}"
+                                                Click="OnBrowseAudioAppClick"
                                                 ToolTip.Tip="{DynamicResource AudioSource.Executable.Browse}"
                                                 Padding="6,4"
                                                 VerticalAlignment="Center">
@@ -253,7 +270,8 @@
                                                        Description="{DynamicResource AutoProfilesPage.Hiding.Description}"
                                                        IsVisible="{Binding HidingAvailable}">
                                 <ui:FASettingsExpanderItem.Footer>
-                                    <ComboBox ItemsSource="{Binding HideOptions}"
+                                    <ComboBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Hiding.Title}"
+                                              ItemsSource="{Binding HideOptions}"
                                               SelectedIndex="{Binding SelectedHideIndex}"
                                               MinWidth="220" />
                                 </ui:FASettingsExpanderItem.Footer>
@@ -279,7 +297,8 @@
                                                     Spacing="8">
                                             <TextBlock Text="{DynamicResource AutoProfilesPage.Trigger.Left}"
                                                        FontWeight="SemiBold" />
-                                            <ComboBox ItemsSource="{Binding TriggerEffectOptions}"
+                                            <ComboBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Trigger.Left}"
+                                                      ItemsSource="{Binding TriggerEffectOptions}"
                                                       SelectedIndex="{Binding SelectedLeftTriggerIndex}"
                                                       HorizontalAlignment="Stretch" />
                                             <StackPanel Spacing="2"
@@ -289,7 +308,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="{Binding LeftTriggerStartMinimum}"
                                                                       Maximum="{Binding LeftTriggerStartMaximum}"
-                                                                      Value="{Binding LeftTriggerStart, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerStart, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Start" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerEndVisible}">
@@ -298,7 +324,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="{Binding LeftTriggerEndMinimum}"
                                                                       Maximum="{Binding LeftTriggerEndMaximum}"
-                                                                      Value="{Binding LeftTriggerEnd, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerEnd, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.End" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerForceVisible}">
@@ -307,7 +340,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="{Binding LeftTriggerForceMaximum}"
-                                                                      Value="{Binding LeftTriggerForce, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerForce, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Force" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerFrequencyVisible}">
@@ -316,7 +356,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="255"
-                                                                      Value="{Binding LeftTriggerFrequency, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerFrequency, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Frequency" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerSnapForceVisible}">
@@ -325,7 +372,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="8"
-                                                                      Value="{Binding LeftTriggerSnapForce, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerSnapForce, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.SnapForce" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerFirstFootVisible}">
@@ -334,7 +388,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="6"
-                                                                      Value="{Binding LeftTriggerFirstFoot, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerFirstFoot, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.FirstFoot" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerSecondFootVisible}">
@@ -343,7 +404,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="{Binding LeftTriggerSecondFootMinimum}"
                                                                       Maximum="7"
-                                                                      Value="{Binding LeftTriggerSecondFoot, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerSecondFoot, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.SecondFoot" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerAmplitudeBVisible}">
@@ -352,7 +420,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="7"
-                                                                      Value="{Binding LeftTriggerAmplitudeB, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerAmplitudeB, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.AmplitudeB" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerPeriodVisible}">
@@ -361,7 +436,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="255"
-                                                                      Value="{Binding LeftTriggerPeriod, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerPeriod, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Period" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding LeftTriggerEndStrengthVisible}">
@@ -370,14 +452,22 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="8"
-                                                                      Value="{Binding LeftTriggerEndStrength, Mode=TwoWay}" />
+                                                                      Value="{Binding LeftTriggerEndStrength, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Left" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.EndStrength" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                         </StackPanel>
                                         <StackPanel Grid.Column="2"
                                                     Spacing="8">
                                             <TextBlock Text="{DynamicResource AutoProfilesPage.Trigger.Right}"
                                                        FontWeight="SemiBold" />
-                                            <ComboBox ItemsSource="{Binding TriggerEffectOptions}"
+                                            <ComboBox AutomationProperties.Name="{DynamicResource AutoProfilesPage.Trigger.Right}"
+                                                      ItemsSource="{Binding TriggerEffectOptions}"
                                                       SelectedIndex="{Binding SelectedRightTriggerIndex}"
                                                       HorizontalAlignment="Stretch" />
                                             <StackPanel Spacing="2"
@@ -387,7 +477,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="{Binding RightTriggerStartMinimum}"
                                                                       Maximum="{Binding RightTriggerStartMaximum}"
-                                                                      Value="{Binding RightTriggerStart, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerStart, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Start" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerEndVisible}">
@@ -396,7 +493,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="{Binding RightTriggerEndMinimum}"
                                                                       Maximum="{Binding RightTriggerEndMaximum}"
-                                                                      Value="{Binding RightTriggerEnd, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerEnd, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.End" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerForceVisible}">
@@ -405,7 +509,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="{Binding RightTriggerForceMaximum}"
-                                                                      Value="{Binding RightTriggerForce, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerForce, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Force" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerFrequencyVisible}">
@@ -414,7 +525,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="255"
-                                                                      Value="{Binding RightTriggerFrequency, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerFrequency, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Frequency" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerSnapForceVisible}">
@@ -423,7 +541,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="8"
-                                                                      Value="{Binding RightTriggerSnapForce, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerSnapForce, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.SnapForce" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerFirstFootVisible}">
@@ -432,7 +557,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="6"
-                                                                      Value="{Binding RightTriggerFirstFoot, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerFirstFoot, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.FirstFoot" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerSecondFootVisible}">
@@ -441,7 +573,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="{Binding RightTriggerSecondFootMinimum}"
                                                                       Maximum="7"
-                                                                      Value="{Binding RightTriggerSecondFoot, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerSecondFoot, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.SecondFoot" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerAmplitudeBVisible}">
@@ -450,7 +589,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="7"
-                                                                      Value="{Binding RightTriggerAmplitudeB, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerAmplitudeB, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.AmplitudeB" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerPeriodVisible}">
@@ -459,7 +605,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="255"
-                                                                      Value="{Binding RightTriggerPeriod, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerPeriod, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.Period" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                             <StackPanel Spacing="2"
                                                         IsVisible="{Binding RightTriggerEndStrengthVisible}">
@@ -468,7 +621,14 @@
                                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                                 <controls:SliderInput Minimum="0"
                                                                       Maximum="8"
-                                                                      Value="{Binding RightTriggerEndStrength, Mode=TwoWay}" />
+                                                                      Value="{Binding RightTriggerEndStrength, Mode=TwoWay}">
+                                                    <AutomationProperties.Name>
+                                                        <MultiBinding StringFormat="{}{0}, {1}">
+                                                            <DynamicResource ResourceKey="AutoProfilesPage.Trigger.Right" />
+                                                            <DynamicResource ResourceKey="CustomizationPage.OutputTest.Triggers.EndStrength" />
+                                                        </MultiBinding>
+                                                    </AutomationProperties.Name>
+                                                </controls:SliderInput>
                                             </StackPanel>
                                         </StackPanel>
                                     </Grid>
