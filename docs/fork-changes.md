@@ -14,11 +14,11 @@ This is an unofficial fork of [DualSenseClient](https://github.com/DualSenseClie
 | Export and import of a profile | By hand |
 | Start with Windows, hidden in the tray | The switch by hand; not tried with a real sign-in |
 | Single instance: opening the application again shows the running window | By hand |
-| Nine lightbar presets | Automated tests only |
-| Recent problems, open log folder, and diagnostics export without personal data | Automated tests only |
+| Nine lightbar presets | Each one picked in the application; the light itself was not checked by eye |
+| Recent problems, open log folder, and diagnostics export without personal data | In the application; the exported file held no user name, computer name, controller address or profile name |
 | Connection quality row on the Device Info page | Seen working over USB |
 | Names for screen readers on the controls | Automated tests only; no screen reader was used |
-| Gyro aiming through the right stick of the virtual controller, off by default | Automated tests only; **directions not confirmed on a controller** |
+| Gyro aiming through the right stick of the virtual controller, off by default | Settings saved from the application; the movement by automated tests only, **directions not confirmed on a controller** |
 
 ## Changed Behavior
 
@@ -67,7 +67,8 @@ This is an unofficial fork of [DualSenseClient](https://github.com/DualSenseClie
 | --- | --- |
 | Build | 0 warnings, 0 errors |
 | Unit tests on Windows | 2,870 passed, 0 failed, 37 skipped (they need hardware or drivers) |
-| Virtual controller with the usbip-win2 driver | 38 passed; run before gyro aiming was added and not repeated since |
+| Virtual controller with the usbip-win2 driver | 38 passed; run before gyro aiming was added and not repeated since; in the final build an Xbox 360 controller was attached and detached once without problems |
+| Every page of the application opened, themes switched, a profile created and deleted | No warning or error in the log; existing settings unchanged |
 | Rocket League, offline, USB, Xbox 360 mode | Buttons, sticks, triggers, rumble and trigger effects worked |
 | For Honor, USB, through Steam Input | Vibration follows the combat, trigger effects and PlayStation icons work |
 
